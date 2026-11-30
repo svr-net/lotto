@@ -41,6 +41,14 @@ inline double eb_strength(const std::map<std::string, std::array<double, 2>>& ce
     return tau2 > 1e-12 ? p * (1 - p) / tau2 - 1 : 1e12;
 }
 
+// trigamma(x) = d^2/dx^2 log Gamma(x): the variance of log p under p ~ Beta(a, b) is trigamma(a) - trigamma(a + b)
+inline double trigamma(double x) {
+    double r = 0;
+    for (; x < 6; x += 1) r += 1 / (x * x);
+    const double y = 1 / (x * x);
+    return r + 1 / x + y / 2 + y / x * (1.0 / 6 - y * (1.0 / 30 - y * (1.0 / 42 - y / 30)));
+}
+
 struct Conditional {
     std::map<std::string, std::array<double, 2>> cells[CRULES];  // per rule: cell -> (numbers in it, numbers drawn)
     int last[POOL], t = 0, recent[POOL] = {};
@@ -66,24 +74,32 @@ struct Conditional {
     }
     static std::string group_cell(const std::string& g, int i) { return g + ":" + std::to_string(i + 1); }
     double strength(int r) const { return eb_strength(cells[r], P); }
-    double lift(int r, const std::string& key, double a) const {
+    double lift(int r, const std::string& key, double a, double* logvar = nullptr) const {
         auto it = cells[r].find(key);
         const double n = it == cells[r].end() ? 0 : it->second[0], k = it == cells[r].end() ? 0 : it->second[1];
-        return (k + a * P) / (n + a) / P;
+        const double al = k + a * P, be = n - k + a * (1 - P);  // the cell's posterior Beta(al, be) over its rate
+        if (logvar) *logvar = trigamma(al) - trigamma(al + be);  // how uncertain the cell's log rate still is
+        return al / (n + a) / P;
     }
     // Every expert's ball probabilities (q: CEXPERTS x POOL) and every number's combined log-lift (feat: POOL) before
-    // the next round, the machine and ball set averaged over their forecast; a: the prior strength of each rule (CRULES).
-    void forecast(const std::map<std::string, double>& machine, const std::map<std::string, double>& ball_set, std::vector<double>& q, double* feat, double* a) const {
-        double L[CRULES][POOL];
+    // the next round, the machine and ball set averaged over their forecast; a: the prior strength of each rule (CRULES);
+    // lv (optional, CEXPERTS x POOL): each expert's posterior variance of every number's log-lift (combined: the sum).
+    void forecast(const std::map<std::string, double>& machine, const std::map<std::string, double>& ball_set, std::vector<double>& q, double* feat, double* a,
+                  std::vector<double>* lv = nullptr) const {
+        double L[CRULES][POOL], V[CRULES][POOL];
         for (int r = 0; r < CRULES; r++) {
             a[r] = strength(r);
             for (int i = 0; i < POOL; i++) {
                 if (r == C_MACHINE || r == C_BALL_SET) {
-                    const auto& f = r == C_MACHINE ? machine : ball_set; double s = 0, w = 0;
-                    for (auto& [g, pg] : f) { s += pg * lift(r, group_cell(g, i), a[r]); w += pg; }
-                    L[r][i] = w > 0 ? s / w : 1.0;
-                } else L[r][i] = lift(r, cell(r, i), a[r]);
+                    const auto& f = r == C_MACHINE ? machine : ball_set; double s = 0, w = 0, v = 0, x;
+                    for (auto& [g, pg] : f) { s += pg * lift(r, group_cell(g, i), a[r], &x); v += pg * x; w += pg; }
+                    L[r][i] = w > 0 ? s / w : 1.0; V[r][i] = w > 0 ? v / w : 0.0;
+                } else L[r][i] = lift(r, cell(r, i), a[r], &V[r][i]);
             }
+        }
+        if (lv) {
+            lv->assign(size_t(CEXPERTS) * POOL, 0.0);
+            for (int i = 0; i < POOL; i++) for (int r = 0; r < CRULES; r++) { (*lv)[size_t(r) * POOL + i] = V[r][i]; (*lv)[size_t(CRULES) * POOL + i] += V[r][i]; }
         }
         q.assign(size_t(CEXPERTS) * POOL, 0.0);
         for (int e = 0; e < CEXPERTS; e++) {
