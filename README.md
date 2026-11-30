@@ -14,14 +14,20 @@ https://svr-net.github.io/lotto/.
     - a Rao-Blackwellised particle filter (`assimilate.hpp`): the machine as a hidden state, its bias scale and drift
       learned, updated on the exact probability of each draw's order;
     - a family of 18 small neural networks (`nn.hpp`, MLP + Adam; two widths, three learning rates, three penalties)
-      nudging the filter's forecast per number from its uncertainty, gaps, recent and first-ball counts, the radix
-      digits and the machine forecast, weighted by their real predictions;
+      whose output is a distribution over machines (a mean nudge to the filter's forecast and a spread, per number)
+      from its uncertainty, gaps, recent and first-ball counts, the radix digits and the machine forecast; their
+      probabilities and training are adaptive nested Monte Carlo (machines sampled from the distribution, more of
+      them until the estimate's error is below tolerance, each machine's draw exact), weighted by their real predictions;
     - 80 radix strategies (`radix.hpp`): every number's digits in the first ten prime bases, hot, cold, overdue and
       early-ball rules, weighted by their real predictions;
     - the reverse-engineered machine (`reverse.hpp`): physical hypotheses (a bias per machine, per ball set, per
       pairing; repeats, neighbours and final digits of the last round), each a Bayesian model updated on every draw,
       with a forecast of which machine and ball set run next learned from the schedule;
     - fair.
+    Every forecast is a distribution over machines; how a machine becomes a draw is a separate map (`drawmap.hpp`):
+    ball k of the six in proportion to its probability to a power beta_k per position (1 = Plackett-Luce), learned
+    on its own, walk-forward, by a Laplace step on every real order. Scores, simulated draws and the networks'
+    training all go through it.
     The mixture of the five, at equal prior weight and reweighted by every real draw, chooses the 15 numbers most
     likely to hold 4+ of the six; they are laid out as a "3 if 4" wheel (15 lines, a 3-match line whenever 4 of the
     six are among the 15). The same pipeline runs on simulated machines with a planted bias, to show what it finds
