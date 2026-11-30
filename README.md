@@ -7,7 +7,10 @@ https://svr-net.github.io/lotto/.
 ## What's here
 
 - `data/uk_lotto_full.csv`: every draw since 1994, with the order the balls came out (`scripts/fetch_merseyworld.py`
-  updates it).
+  updates it). When merseyworld is unreachable, `scripts/fetch_lottery_co_uk.py` appends the missing nights from
+  lottery.co.uk instead (from draw 3227 on). The two sources agree on every set drawn but not always on the order the
+  balls came out: over the 16 nights to 21 Nov 2026 they differ in 18 of 32 rounds, nearly every second round, and on
+  the machine and ball set on 3 nights. `--check` compares the CSV's last night with lottery.co.uk.
 - `sim/`: everything is computed in C++, built on Alpine by `sim/Dockerfile`.
   - `assimilate.cpp`: the driver. Before every real draw night of the 59-ball era it makes five forecasts from the
     draws before it, and every round that night resets them:
