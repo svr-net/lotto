@@ -164,39 +164,6 @@ inline Mixture filter_mixture(const Filter& f, Backend& be) {
     be.parallel(f.P, [&](int a, int b) { for (int p = a; p < b; p++) { m.w[p] = f.weight(p); softmax(f.theta(p), &m.q[size_t(p) * POOL]); } });
     return m;
 }
-// log P(set) under a mixture, exactly: each component's sum over the 720 orders, mixed
-inline double mixture_set_logprob(const Mixture& m, Mask draw, Backend& be) {
-    const double fair = -std::log(choose(POOL, PICK));
-    std::vector<double> r(m.size());
-    be.parallel(m.size(), [&](int a, int b) {
-        for (int c = a; c < b; c++) { Probs q; std::copy(m.at(c), m.at(c) + POOL, q.begin()); r[c] = std::exp(set_logprob(q, draw) - fair); }
-    });
-    double s = 0; for (int c = 0; c < m.size(); c++) s += m.w[c] * r[c];
-    return fair + std::log(s);
-}
-// M draws of six from the mixture (component by weight, then balls one at a time), one stream per sample
-inline std::vector<Mask> sample_sets(const Mixture& m, int M, uint64_t seed, Backend& be) {
-    std::vector<double> cum(m.size()); double t = 0;
-    for (int c = 0; c < m.size(); c++) cum[c] = t += m.w[c];
-    std::vector<Mask> out(M);
-    be.parallel(M, [&](int a, int b) {
-        for (int s = a; s < b; s++) {
-            Rng r{stream(seed, uint64_t(s), 4)};
-            int c = int(std::upper_bound(cum.begin(), cum.end(), u53(r) * t) - cum.begin());
-            const double* q = m.at(std::min(c, m.size() - 1));
-            Mask d = 0; double tot = 0; for (int i = 0; i < POOL; i++) tot += q[i];
-            for (int n = 0; n < PICK; n++) {
-                double u = u53(r) * tot; int i = 0;
-                for (; i < POOL - 1; i++) { if (d >> i & 1) continue; u -= q[i]; if (u < 0) break; }
-                while (d >> i & 1) i--;
-                d |= Mask(1) << i; tot -= q[i];
-            }
-            out[s] = d;
-        }
-    });
-    return out;
-}
-
 // ---------------------------------------------------------------- choosing the 15
 // The 3-if-4 wheel has a 3+ line whenever 4 of the six are among its 15, so the 15 to play are those most likely to
 // hold 4+. Hill-climb by single swaps on simulated draws: the gain of swapping a (in) for b (out) counts the draws
