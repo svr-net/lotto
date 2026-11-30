@@ -38,15 +38,8 @@ inline double eb_strength(const std::map<std::string, std::array<double, 2>>& ce
     }
     if (c < 2) return 1e12;
     const double denom = N - N2 / N, tau2 = denom > 0 ? (Q - (c - 1)) * p * (1 - p) / denom : 0;
-    return tau2 > 1e-12 ? p * (1 - p) / tau2 - 1 : 1e12;
-}
-
-// trigamma(x) = d^2/dx^2 log Gamma(x): the variance of log p under p ~ Beta(a, b) is trigamma(a) - trigamma(a + b)
-inline double trigamma(double x) {
-    double r = 0;
-    for (; x < 6; x += 1) r += 1 / (x * x);
-    const double y = 1 / (x * x);
-    return r + 1 / x + y / 2 + y / x * (1.0 / 6 - y * (1.0 / 30 - y * (1.0 / 42 - y / 30)));
+    // at least one observation's worth: a noisy early estimate of tau^2 must not leave a cell's rate unanchored
+    return tau2 > 1e-12 ? std::max(1.0, p * (1 - p) / tau2 - 1) : 1e12;
 }
 
 struct Conditional {
@@ -77,9 +70,11 @@ struct Conditional {
     double lift(int r, const std::string& key, double a, double* logvar = nullptr) const {
         auto it = cells[r].find(key);
         const double n = it == cells[r].end() ? 0 : it->second[0], k = it == cells[r].end() ? 0 : it->second[1];
-        const double al = k + a * P, be = n - k + a * (1 - P);  // the cell's posterior Beta(al, be) over its rate
-        if (logvar) *logvar = trigamma(al) - trigamma(al + be);  // how uncertain the cell's log rate still is
-        return al / (n + a) / P;
+        const double al = k + a * P, m = al / (n + a);  // the cell's posterior Beta(al, n - k + a(1 - P)) over its rate, and its mean
+        // how uncertain the cell's log rate still is: its squared coefficient of variation, Var(rate) / mean^2 (the
+        // delta method), which stays finite where the exact variance of log rate does not (a rate near 0)
+        if (logvar) *logvar = (1 - m) / (m * (n + a + 1));
+        return m / P;
     }
     // Every expert's ball probabilities (q: CEXPERTS x POOL) and every number's combined log-lift (feat: POOL) before
     // the next round, the machine and ball set averaged over their forecast; a: the prior strength of each rule (CRULES);

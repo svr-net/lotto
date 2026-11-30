@@ -71,7 +71,12 @@ struct Mapped {
             for (int x = 0; x < PICK; x++) if (m >> x & 1) {
                 const int prev = m ^ (1 << x); const double* p = at(c, std::popcount(unsigned(prev)));
                 double used = 0; for (int y = 0; y < PICK; y++) if (prev >> y & 1) used += p[idx[y]];
-                f[m] += f[prev] * p[idx[x]] / std::max(1e-300, 1 - used);
+                double left = 1 - used;
+                if (left < 1e-6) {  // what is left, summed directly: 1 - used cancels for a machine that all but fixes the first balls
+                    Mask u = 0; for (int y = 0; y < PICK; y++) if (prev >> y & 1) u |= Mask(1) << idx[y];
+                    left = 0; for (int i = 0; i < POOL; i++) if (!(u >> i & 1)) left += p[i];
+                }
+                f[m] += f[prev] * p[idx[x]] / std::max(1e-300, left);
             }
         }
         return f[(1 << PICK) - 1];
@@ -82,6 +87,7 @@ struct Mapped {
         for (int k = 0; k < PICK; k++) {
             const double* p = at(c, k); double r = 1, t = T[size_t(c) * PICK + k], u = U[size_t(c) * PICK + k];
             for (Mask s = used; s; s &= s - 1) { int j = std::countr_zero(s); r -= p[j]; t -= p[j] * l[j]; u -= p[j] * l[j] * l[j]; }
+            if (r < 1e-6) { r = t = u = 0; for (int j = 0; j < POOL; j++) if (!(used >> j & 1)) { r += p[j]; t += p[j] * l[j]; u += p[j] * l[j] * l[j]; } }  // summed directly
             r = std::max(1e-300, r);
             const double e = t / r, var = std::max(0.0, u / r - e * e), dl = l[o[k]] - e;
             lp += std::log(p[o[k]] / r);
