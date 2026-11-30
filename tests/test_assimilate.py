@@ -46,8 +46,11 @@ def test_one_fifteen_number_wheel(tmp_path):
     nxt = r["real"]["next"]
     assert len(nxt["numbers"]) == 15 and len(nxt["lines"]) == 15 and abs(sum(nxt["weights"]) - 1) < 1e-4
     assert all(len(l) == 6 and set(l) <= set(nxt["numbers"]) for l in nxt["lines"])
-    assert set(r["real"]["models"]) == {"fair", "particle filter", "filter + neural net", "radix digits", "reverse-engineered machine", "mixture"}
+    assert set(r["real"]["models"]) == {"fair", "particle filter", "filter + neural net", "radix digits", "reverse-engineered machine", "conditional probability", "mixture"}
     assert abs(sum(r["real"]["machine_aware"]["hypotheses"].values()) - 1) < 1e-4 and len(r["real"]["networks"]) == 18
+    # conditional probability, a part of the mixture: its rules weighted by their predictions, each shrunk by empirical Bayes
+    cp = r["real"]["conditional"]
+    assert abs(sum(cp["rules"].values()) - 1) < 1e-4 and len(cp["rules"]) == 8 and all(v > 0 for v in cp["prior_strength"].values())
     assert abs(sum(r["real"]["mixture_weights"].values()) - 1) < 1e-4 and abs(sum(r["real"]["radix"]["bases"].values()) - 1) < 1e-4
     # the networks' adaptive nested Monte Carlo stays within its bounds; the separate draw map has one power per position
     mc, dm = r["real"]["nested_mc"], r["real"]["draw_map"]
