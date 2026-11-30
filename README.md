@@ -47,6 +47,10 @@ https://svr-net.github.io/lotto/.
 - `results/assimilation.json`: the results, including the wheel's round-by-round record over the last six months
   (the report's "Last 6 months" tab); `results/exports/`: `wheel_app.txt` and `wheel.csv` (the wheel's lines)
   and `lotto_sim.wasm`.
+- `scripts/conditional.py` -> `results/conditional.json`: conditional probability analysis (the report's "Conditional"
+  tab). P(a number is drawn | a condition) for repeats, gaps, recent counts, neighbours, final digits, pairs, machines,
+  ball sets and ball positions, with exact tests adjusted for multiple comparisons. Each rule is also used
+  walk-forward to predict the next round, its conditional probabilities shrunk by empirical Bayes.
 - `scripts/build_report.py` puts the results into `results/report_template.html` -> `results/report.html`.
 - `tests/`: `python -m pytest` (runs the C++ binaries).
 

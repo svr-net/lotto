@@ -107,6 +107,7 @@ nav.tabs a:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
   <a href="#next">Next draw</a>
   <a href="#recent">Last 6 months</a>
   <a href="#backtest">Backtest</a>
+  <a href="#conditional">Conditional</a>
   <a href="#about">About</a>
 </nav>
 
@@ -152,6 +153,20 @@ nav.tabs a:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
   <p id="as-val-lede"></p>
   <div class="table-wrap"><table id="as-val"></table></div>
   <p class="note" id="as-note"></p>
+</section>
+
+<section data-tab="conditional" id="cond-section">
+  <div class="eyebrow">Conditional probability</div>
+  <h2>P(a number is drawn | what came before, the machine, the ball set)</h2>
+  <p id="cond-lede"></p>
+  <h3 class="h3">One number at a time</h3>
+  <div class="table-wrap"><table id="cond-single"></table></div>
+  <h3 class="h3">Whole families: pairs, machines, ball sets, positions, odd and low counts</h3>
+  <div class="table-wrap"><table id="cond-family"></table></div>
+  <h3 class="h3">Does conditioning predict the next draw?</h3>
+  <p id="cond-pred-lede"></p>
+  <div class="table-wrap"><table id="cond-pred"></table></div>
+  <p class="note" id="cond-note"></p>
 </section>
 
 <section data-tab="about">
@@ -308,6 +323,27 @@ const ball = (n, cls = "") => `<span class="ball ${cls}">${n}</span>`;
 })();
 
 $("#method").textContent = `Data: the full UK Lotto history from lottery.merseyworld.com; only the ${A.rounds_total.toLocaleString("en-GB")} rounds since October 2015 are used, when the pool grew from 49 to 59 balls, up to ${day(A.last_draw, { day: "numeric", month: "long", year: "numeric" })}. Everything is computed in C++ (sim/assimilate.cpp, built on Alpine by sim/Dockerfile): the particle filter, the neural networks and their training, the radix strategies, the simulations and the tests; the page only displays the results, and its simulator runs the same C++ kernel as WebAssembly or WebGPU. Every line of six numbers has the same chance of winning. Nothing here changes that.`;
+
+// ---------- conditional probability
+(function () {
+  const C = D.conditional;
+  if (!C) { $("#cond-section").remove(); $('#tabs a[href="#conditional"]').remove(); return; }
+  const T = C.tables, P = C.prediction, base = C.p_base;
+  const f3 = (x) => x.toFixed(3), pv = (x) => (x < 0.001 ? "<0.001" : x.toFixed(3));
+  $("#cond-lede").textContent = `Every one of the ${C.rounds.toLocaleString("en-GB")} rounds of the 59-ball era (${day(C.first, { month: "short", year: "numeric" })} to ${day(C.last, { day: "numeric", month: "short", year: "numeric" })}), split by a condition: what was drawn before, how long since a number came up, the machine and ball set used, and where in the order a ball came out. A number's unconditional chance of being drawn is 6/59 = ${pc(base)}; lift is the conditional chance over that. p is exact (binomial), q adjusts it for every cell tested in the same family (Benjamini-Hochberg).`;
+  const single = ["repeat", "gap", "recent count", "neighbour", "final digit", "same night"];
+  $("#cond-single").innerHTML = `<thead><tr><th>Condition</th><th>Numbers tested</th><th>Drawn</th><th>P(drawn | condition)</th><th>Lift</th><th>p</th><th>q</th></tr></thead><tbody>` +
+    single.flatMap((fam) => T[fam].map((c) => `<tr><td>${c.condition}</td><td>${c.n.toLocaleString("en-GB")}</td><td>${c.drawn.toLocaleString("en-GB")}</td><td>${pc(c.p_cond)}</td><td>${f3(c.lift)}</td><td>${pv(c.p)}</td><td class="${c.q < 0.05 ? "good" : ""}">${pv(c.q)}</td></tr>`)).join("") + "</tbody>";
+  const fams = ["pair", "machine", "ball set", "position"];
+  $("#cond-family").innerHTML = `<thead><tr><th>Family</th><th>Chi-square</th><th>df</th><th>p</th><th>Cells with q &lt; 0.05</th><th>Strongest cell</th><th>Lift</th><th>p</th><th>q</th></tr></thead><tbody>` +
+    fams.map((k) => { const x = T[k], t = x.top[0]; return `<tr><td>${k}</td><td>${x.chi2.toFixed(1)}</td><td>${x.df}</td><td class="${x.p < 0.05 ? "good" : ""}">${pv(x.p)}</td><td>${x.significant_q05}</td><td>${t.condition}: ${t.drawn} of ${t.n}</td><td>${f3(t.lift)}</td><td>${pv(t.p)}</td><td>${pv(t.q)}</td></tr>`; }).join("") +
+    ["odd count", "low count"].map((k) => { const x = T[k]; return `<tr><td>${k} given the round before's</td><td>${x.chi2.toFixed(1)}</td><td>${x.df}</td><td class="${x.p < 0.05 ? "good" : ""}">${pv(x.p)}</td><td>–</td><td colspan="4">mean after 0–6 the round before: ${x.given_previous.map((g) => (g.rounds ? g.mean.toFixed(2) : "–")).join(" · ")} (expected ${x.expected_mean.toFixed(2)})</td></tr>`; }).join("") + "</tbody>";
+  const fx = P["fixed prior 50"], eb = P["empirical Bayes"], first = Object.values(eb)[0];
+  $("#cond-pred-lede").textContent = `Walk-forward from ${day(C.start, { month: "long", year: "numeric" })} (${first.rounds.toLocaleString("en-GB")} rounds): before every round each rule's conditional probabilities are estimated from the earlier rounds only, and the 15 numbers with the highest P(drawn | condition) are chosen. Log score: the log-probability the conditional chances gave every number's outcome, minus that of 6/59 for all; above 0 means conditioning helped. A fixed prior trusts sparse cells too much; empirical Bayes shrinks each rule by how much more its cells really vary than chance would make them, re-estimated every round, and conditions only when the data supports it.`;
+  $("#cond-pred").innerHTML = `<thead><tr><th>Rule</th><th>Log score, fixed prior (nats)</th><th>Log score, empirical Bayes (nats)</th><th>p</th><th>Rounds conditioned</th><th>4+ of 15</th><th>Rate</th><th>p</th></tr></thead><tbody>` +
+    Object.keys(eb).map((n) => { const a = fx[n], b = eb[n]; return `<tr class="${n === "combined" ? "ens" : ""}"><td>${n}</td><td>${sg(a.log_score_vs_base)}</td><td>${sg(b.log_score_vs_base)}</td><td class="${b.p_log < 0.05 ? "good" : ""}">${pv(b.p_log)}</td><td>${b.conditioned_share === undefined ? "–" : pc(b.conditioned_share, 0)}</td><td>${b.hits4} <span class="muted">(${(b.rounds * b.chance4).toFixed(1)})</span></td><td>${pc(b.rate4)}</td><td class="${b.p4 < 0.05 ? "good" : ""}">${pv(b.p4)}</td></tr>`; }).join("") + "</tbody>";
+  $("#cond-note").textContent = `Computed by scripts/conditional.py from data/uk_lotto_full.csv. Families: repeat (drawn k rounds before), gap (rounds since last drawn), recent count (times in the last 20 rounds), neighbour (a number one either side drawn the round before), final digit (same last digit drawn the round before), same night (round 2 given round 1), pair (P(j | i in the same round), all ${(59 * 58 / 2).toLocaleString("en-GB")} pairs), machine and ball set (every number on each), position (ball k of the order), odd and low counts (this round's given the round before's). "combined" multiplies every rule's lift (naive Bayes).`;
+})();
 
 // ---------- menu: one tab of sections at a time, chosen by the URL hash
 (function () {
