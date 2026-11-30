@@ -25,18 +25,10 @@ struct DrawMap {
     double beta(int k) const { return std::exp(m[k]); }
     // log P(order | logits z) under the map, and (optional) its gradient in z
     double order_logprob(const double* z, const Order& o, double* gz = nullptr) const {
-        if (gz) std::fill(gz, gz + POOL, 0.0);
-        double lp = 0; Mask used = 0;
-        for (int k = 0; k < PICK; k++) {
-            const double b = beta(k); double mx = -1e300, e[POOL], s = 0;
-            for (int j = 0; j < POOL; j++) if (!(used >> j & 1)) mx = std::max(mx, b * z[j]);
-            for (int j = 0; j < POOL; j++) s += e[j] = (used >> j & 1) ? 0.0 : std::exp(b * z[j] - mx);
-            lp += std::log(e[o[k]] / s);
-            if (gz) { for (int j = 0; j < POOL; j++) gz[j] -= b * e[j] / s; gz[o[k]] += b; }
-            used |= Mask(1) << o[k];
-        }
-        return lp;
+        double b[PICK]; betas(b);
+        return mapped_order(z, o, b, gz);
     }
+    void betas(double* b) const { for (int k = 0; k < PICK; k++) b[k] = beta(k); }
 };
 
 // A mixture of machines prepared for the map: per component and position, the powered ball probabilities

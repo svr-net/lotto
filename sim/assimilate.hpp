@@ -82,7 +82,32 @@ struct Filter {
 // score the draw. Then (serially, so every backend gives the same result) the evidence, the new weights and, when the
 // effective sample size falls below half, systematic resampling and a Liu-West move of (log tau, log L) whose
 // bandwidth follows the effective sample size (Silverman's rule per coordinate, h = 1.06 ESS^-1/5).
-inline void assimilate(Filter& f, const Order& order, uint64_t seed, Backend& be) {
+// log P(order | logits z) when ball k of the six is drawn from those left in proportion to e^(beta_k z): the draw map
+// (drawmap.hpp) run backwards, from a draw to the machine. beta null is Plackett-Luce. g (optional): the gradient in z;
+// h (optional): the diagonal curvature of -log P in z.
+inline double mapped_order(const double* z, const Order& o, const double* beta, double* g = nullptr, double* h = nullptr) {
+    if (g) std::fill(g, g + POOL, 0.0);
+    if (h) std::fill(h, h + POOL, 0.0);
+    double lp = 0; Mask used = 0;
+    for (int k = 0; k < PICK; k++) {
+        const double b = beta ? beta[k] : 1.0; double mx = -1e300, e[POOL], s = 0;
+        for (int j = 0; j < POOL; j++) if (!(used >> j & 1)) mx = std::max(mx, b * z[j]);
+        for (int j = 0; j < POOL; j++) s += e[j] = (used >> j & 1) ? 0.0 : std::exp(b * z[j] - mx);
+        lp += std::log(e[o[k]] / s);
+        for (int j = 0; j < POOL; j++) {
+            const double pj = e[j] / s;
+            if (g) g[j] -= b * pj;
+            if (h) h[j] += b * b * pj * (1 - pj);
+        }
+        if (g) g[o[k]] += b;
+        used |= Mask(1) << o[k];
+    }
+    return lp;
+}
+
+// beta (optional): the draw map's powers by position, so the filter learns machines from draws through the same map
+// that turns its machines into draws; null is Plackett-Luce.
+inline void assimilate(Filter& f, const Order& order, uint64_t seed, Backend& be, const double* beta = nullptr) {
     const int P = f.P;
     std::vector<double> ll(P);
     be.parallel(P, [&](int a, int b) {
@@ -92,6 +117,17 @@ inline void assimilate(Filter& f, const Order& order, uint64_t seed, Backend& be
             for (int i = 0; i < POOL; i++) { mm[i] *= rho; vv[i] = rho * rho * vv[i] + q; }
             // curvature of the ordered likelihood at the predicted mean (diagonal), gradient, one Newton step
             double g[POOL], h[POOL] = {}, e[POOL], total = 0, mx = mm[0];
+            if (beta) {  // through the draw map
+                mapped_order(mm, order, beta, g, h);
+                double z[POOL], lap = 0;
+                for (int i = 0; i < POOL; i++) {
+                    double vn = 1 / (1 / vv[i] + h[i]), step = vn * g[i];
+                    z[i] = mm[i] + step; lap += -0.5 * step * step / vv[i] + 0.5 * std::log(vn / vv[i]); vv[i] = vn;
+                }
+                ll[p] = mapped_order(z, order, beta) + lap;
+                std::copy(z, z + POOL, mm);
+                continue;
+            }
             for (int i = 1; i < POOL; i++) mx = std::max(mx, mm[i]);
             for (int i = 0; i < POOL; i++) total += e[i] = std::exp(mm[i] - mx);
             Mask used = 0;

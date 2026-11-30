@@ -29,7 +29,15 @@ inline void tau_post(const double* lev, double* w) { double mx = *std::max_eleme
 
 // One Laplace step for a static Gaussian (m, v) over the 59 log-weights on one ordered draw; returns its log marginal
 // likelihood (likelihood at the updated mean, the prior's pull and the change of volume).
-inline double laplace_numbers(double* m, double* v, const Order& o) {
+inline double laplace_numbers(double* m, double* v, const Order& o, const double* beta = nullptr) {
+    if (beta) {  // through the draw map (assimilate.hpp: mapped_order)
+        double g[POOL], h[POOL], z[POOL], lap = 0;
+        mapped_order(m, o, beta, g, h);
+        for (int i = 0; i < POOL; i++) { double vn = 1 / (1 / v[i] + h[i]), step = vn * g[i]; z[i] = m[i] + step; lap += -0.5 * step * step / v[i] + 0.5 * std::log(vn / v[i]); v[i] = vn; }
+        const double lp = mapped_order(z, o, beta) + lap;
+        std::copy(z, z + POOL, m);
+        return lp;
+    }
     double g[POOL], h[POOL] = {}, e[POOL], total = 0, mx = m[0];
     for (int i = 1; i < POOL; i++) mx = std::max(mx, m[i]);
     for (int i = 0; i < POOL; i++) total += e[i] = std::exp(m[i] - mx);
@@ -114,11 +122,11 @@ struct HypState {  // one hypothesis, all its groups or positions, at every tau
         return it->second;
     }
     // learn one real round; `last` is the last round's draw before its night (what a forecast for the night could use)
-    void update(const Round& r, Mask last) {
+    void update(const Round& r, Mask last, const double* beta = nullptr) {  // beta: through the draw map (group hypotheses)
         double x[POOL];
         if (is_scalar(h)) scalar_feature(h, last, x);
         for (int t = 0; t < NT; t++) {
-            if (is_group(h)) { Gauss& g = group(group_key(h, r))[t]; lev[t] += laplace_numbers(g.m.data(), g.v.data(), r.order); }
+            if (is_group(h)) { Gauss& g = group(group_key(h, r))[t]; lev[t] += laplace_numbers(g.m.data(), g.v.data(), r.order, beta); }
             else if (h == POSITION) for (int k = 0; k < PICK; k++) lev[t] += laplace_position(pos[t][k].m.data(), pos[t][k].v.data(), r.order, k);
             else lev[t] += laplace_scalar(mb[t], vb[t], x, r.order);
         }

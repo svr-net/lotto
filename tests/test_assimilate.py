@@ -47,6 +47,8 @@ def test_one_fifteen_number_wheel(tmp_path):
     # the networks' adaptive nested Monte Carlo stays within its bounds; the separate draw map has one power per position
     mc, dm = r["real"]["nested_mc"], r["real"]["draw_map"]
     assert r["nested_mc"]["k0"] <= mc["forecast_machines"] <= r["nested_mc"]["kmax"] and r["nested_mc"]["k0"] <= mc["train_machines"] <= r["nested_mc"]["kmax"]
+    fg = r["real"]["forgetting"]
+    assert len(fg) == 5 and fg[0]["gamma"] == 1 and abs(sum(g["weight"] for g in fg) - 1) < 1e-4
     assert len(dm["beta"]) == 6 and all(0.05 <= b <= 20 for b in dm["beta"]) and all(0 < s < 1 for s in dm["log_beta_sd"])
     csv = (exports / "wheel.csv").read_text().splitlines()
     assert csv[0] == "line,n1,n2,n3,n4,n5,n6" and [list(map(int, l.split(",")[1:])) for l in csv[1:]] == nxt["lines"]

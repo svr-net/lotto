@@ -59,6 +59,11 @@ constexpr int NMAC = int(std::size(MAC));
 constexpr int PARTS = 5, MODELS = PARTS + 1;  // fair, filter, network, radix, machine-aware; then the mixture of them
 static const char* MODEL_NAMES[MODELS] = {"fair", "particle filter", "filter + neural net", "radix digits", "reverse-engineered machine", "mixture"};
 constexpr int BASE_F = 7;
+// how fast every weight forgets: each round, the log-weights so far are multiplied by gamma before the round's score is
+// added (1 = never forgets; 0.95 remembers about 20 rounds). Not chosen by hand: every gamma runs side by side and the
+// wheel uses them weighted by how well each one's mixture predicted the real draws before the night (walk-forward).
+constexpr double GAMMAS[] = {1, 0.999, 0.995, 0.98, 0.95};
+constexpr int NG = int(std::size(GAMMAS));
 
 struct Tally { std::vector<double> diff; int rounds = 0, hits4 = 0, line3 = 0, nights = 0; double forecast4 = 0; };
 struct Played {  // one real round as the wheel played it: chosen before the night, scored after
@@ -68,7 +73,7 @@ struct Outcome {
     std::vector<Played> played;  // the mixture's wheel on every scored round
     Tally t[MODELS];
     double tau_q[3] = {}, memory_q[3] = {}, log_ev_vs_fair = 0; int resamples = 0;
-    double alpha[PARTS] = {}, nets[NETS] = {}, radix[EXPERTS] = {}, mac[NMAC] = {}, nudge_rms = 0, spread_rms = 0;
+    double alpha[PARTS] = {}, nets[NETS] = {}, radix[EXPERTS] = {}, mac[NMAC] = {}, nudge_rms = 0, spread_rms = 0, gamma_w[NG] = {}, gamma_ll[NG] = {};
     double map_m[PICK] = {}, map_sd[PICK] = {};  // the draw map: log beta per position, mean and sd
     double k_forecast = 0, k_train = 0, train_at_kmax = 0;  // the networks' nested Monte Carlo: mean machines per forecast and per training round
     double ctx_logp[3] = {}, ctx_hits[3] = {}; int ctx_n = 0;  // forecasting the machine, the ball set and the pair: log score, hits
@@ -124,6 +129,11 @@ static void normalise(const double* lw, double* w, int n) {
     for (int i = 0; i < n; i++) w[i] /= t;
 }
 
+// the weights of n sub-models under every gamma (W: NG x n) and blended by the gammas' weights
+template <int N> static void gamma_weights(const double (&L)[NG][N], const double* meta, double (&W)[NG][N], double* out) {
+    std::fill(out, out + N, 0.0);
+    for (int g = 0; g < NG; g++) { normalise(L[g], W[g], N); for (int i = 0; i < N; i++) out[i] += meta[g] * W[g][i]; }
+}
 static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bool with_next) {
     std::vector<std::pair<int, int>> nights;
     for (int t = 0; t < int(R.size()); t++) if (t == 0 || R[t].date != R[t - 1].date) nights.push_back({t, t + 1}); else nights.back().second = t + 1;
@@ -132,7 +142,8 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
     RadixHistory H(R);
     std::vector<Mlp> nets;
     for (int k = 0; k < NETS; k++) { nets.emplace_back(stream(C.seed, 77, k), net_h(k)); nets[k].lr = net_lr(k); nets[k].penalty = net_pen(k); }
-    double lw_net[NETS] = {}, lw_rad[EXPERTS] = {}, lw_mac[NMAC] = {}, lw[PARTS] = {};  // equal priors throughout
+    double lw_net[NG][NETS] = {}, lw_rad[NG][EXPERTS] = {}, lw_mac[NG][NMAC] = {}, lw[NG][PARTS] = {}, lw_g[NG] = {};  // equal priors throughout, one set per gamma
+    double gll[NG] = {};  // each gamma's mixture: log score against fair over the scored rounds
     std::vector<HypState> hyps; for (int h : MAC) hyps.emplace_back(h);
     std::vector<ContextModel> ctx; for (int h = 0; h <= PAIR; h++) ctx.emplace_back(h);
     std::vector<std::vector<std::string>> prev(PAIR + 1);  // last night's groups, per kind
@@ -156,11 +167,12 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         for (int i = 0; i < POOL; i++) sd[i] = std::sqrt(std::max(0.0, sd[i] - mean[i] * mean[i]));
         std::vector<double> rq; double rfeat[POOL * NBASES];
         radix_experts(H, R, t0, rq, rfeat);
-        double wrad[EXPERTS]; normalise(lw_rad, wrad, EXPERTS);
+        double meta[NG]; normalise(lw_g, meta, NG);
+        double wrad[EXPERTS], Wrad[NG][EXPERTS]; gamma_weights(lw_rad, meta, Wrad, wrad);
         // the reverse-engineered machine: which machine and set run next, and what each hypothesis expects of them
         const Mask last = t0 > 0 ? R[t0 - 1].draw : 0;
         const int slots = std::max<int>(1, int(prev[MACHINE].size()));  // the coming night is expected to hold as many rounds as the last
-        std::vector<Mixture> mh(NMAC); double wmac[NMAC]; normalise(lw_mac, wmac, NMAC);
+        std::vector<Mixture> mh(NMAC); double wmac[NMAC], Wmac[NG][NMAC]; gamma_weights(lw_mac, meta, Wmac, wmac);
         Mixture mac;
         for (int j = 0; j < NMAC; j++) {
             const int h = MAC[j]; std::map<std::string, double> cx;
@@ -175,7 +187,7 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         X = raw; stdz.apply(X.data()); stdz.update(raw.data());
         for (int i = 0; i < POOL; i++) base[i] = std::log(marg[i]);
         // the networks: each a distribution over machines, sampled by adaptive nested Monte Carlo
-        double wnet[NETS]; normalise(lw_net, wnet, NETS);
+        double wnet[NETS], Wnet[NG][NETS]; gamma_weights(lw_net, meta, Wnet, wnet);
         std::vector<std::vector<double>> qnet(NETS); int knet[NETS]; double rms = 0, spread = 0;
         std::vector<std::array<double, POOL>> mus(NETS), sigs(NETS);
         be.parallel(NETS, [&](int a, int b) { for (int k = a; k < b; k++) knet[k] = nets[k].forecast(X.data(), base, sd, C.nmc, stream(ns, 40, k), qnet[k], mus[k].data(), sigs[k].data()); });
@@ -185,9 +197,11 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         }
         // every part's machines in one list, mapped to draws once: fair, filter, networks, radix, machine-aware. all.w holds
         // each machine's weight within its own sub-model (a network, a radix expert, a hypothesis); sub the sub-model's weight
-        double alpha[PARTS]; normalise(lw, alpha, PARTS);
+        double alpha[PARTS], Alpha[NG][PARTS]; gamma_weights(lw, meta, Alpha, alpha);
         Mixture all; std::vector<double> sub; int off[PARTS + 1], net_off[NETS + 1], mac_off[NMAC + 1];
-        auto put = [&](const Mixture& m, double w) { all.add(m, 1.0); sub.insert(sub.end(), m.size(), w); };
+        std::vector<int> owner;  // the sub-model of every machine: 0 fair, 1 filter, then nets, experts, hypotheses
+        int off_n = 0;
+        auto put = [&](const Mixture& m, double w) { all.add(m, 1.0); sub.insert(sub.end(), m.size(), w); owner.insert(owner.end(), m.size(), int(off_n++)); };
         off[0] = all.size(); put(fair, 1);
         off[1] = all.size(); put(filt, 1);
         off[2] = all.size(); for (int k = 0; k < NETS; k++) { net_off[k] = all.size(); Mixture one; one.w.assign(knet[k], 1.0 / knet[k]); one.q = qnet[k]; put(one, wnet[k]); }
@@ -197,7 +211,14 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         const Mapped M(all, map, be);
         std::vector<double> wm[MODELS];  // each model's weights over the list (zero outside its part); the mixture's over all of it
         for (int m = 0; m < MODELS; m++) wm[m].assign(all.size(), 0.0);
-        for (int m = 0; m < PARTS; m++) for (int c = off[m]; c < off[m + 1]; c++) { wm[m][c] = sub[c] * all.w[c]; wm[PARTS][c] = alpha[m] * wm[m][c]; }
+        auto sub_w = [&](int g, int c) {  // a machine's sub-model weight under gamma g
+            const int o = owner[c];
+            return o < 2 ? 1.0 : o < 2 + NETS ? Wnet[g][o - 2] : o < 2 + NETS + EXPERTS ? Wrad[g][o - 2 - NETS] : Wmac[g][o - 2 - NETS - EXPERTS];
+        };
+        for (int m = 0; m < PARTS; m++) for (int c = off[m]; c < off[m + 1]; c++) {
+            wm[m][c] = sub[c] * all.w[c];  // sub holds the gamma-blended sub-model weight
+            for (int g = 0; g < NG; g++) wm[PARTS][c] += meta[g] * Alpha[g][m] * sub_w(g, c) * all.w[c];
+        }
         auto marginal = [&](const std::vector<double>& w) {
             std::array<double, POOL> q{}; double t = 0;
             for (int c = 0; c < all.size(); c++) if (w[c] > 0) { t += w[c]; for (int i = 0; i < POOL; i++) q[i] += w[c] * all.at(c)[i]; }
@@ -214,22 +235,34 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             break;
         }
         // ---- score the night's real rounds: every machine's exact probability of the set, through the map
-        std::vector<std::array<double, PARTS>> lps; std::vector<std::array<double, NETS>> lpn; std::vector<std::array<double, EXPERTS>> lpr; std::vector<std::array<double, NMAC>> lpm;
+        std::vector<std::array<std::array<double, PARTS>, NG>> lps_g; std::vector<std::array<double, NG>> mix_g; std::vector<std::array<double, NETS>> lpn; std::vector<std::array<double, EXPERTS>> lpr; std::vector<std::array<double, NMAC>> lpm;
         std::vector<double> rc(all.size());
         for (int t = t0; t < t1; t++) {
             be.parallel(all.size(), [&](int a, int b) { for (int c = a; c < b; c++) rc[c] = M.set_prob(c, R[t].draw) / fair_p; });
             auto range = [&](int a, int b) { double s = 0; for (int c = a; c < b; c++) s += all.w[c] * rc[c]; return s; };  // a sub-model's P(set) / fair
             auto lg = [&](double r) { return fair_lp + std::log(std::max(1e-300, r)); };
-            std::array<double, NETS> ln; double pn = 0;
-            for (int k = 0; k < NETS; k++) { const double r = range(net_off[k], net_off[k + 1]); ln[k] = lg(r); pn += wnet[k] * r; }
-            std::array<double, EXPERTS> lr; double pr = 0;
-            for (int e = 0; e < EXPERTS; e++) { lr[e] = lg(rc[off[3] + e]); pr += wrad[e] * rc[off[3] + e]; }
-            std::array<double, NMAC> lm; double pm = 0;
-            for (int j = 0; j < NMAC; j++) { const double r = range(mac_off[j], mac_off[j + 1]); lm[j] = lg(r); pm += wmac[j] * r; }
-            std::array<double, PARTS> lp = {lg(rc[0]), lg(range(off[1], off[2])), lg(pn), lg(pr), lg(pm)};
-            double mixp = 0; for (int m = 0; m < PARTS; m++) mixp += alpha[m] * std::exp(lp[m] - fair_lp);
-            if (scored) for (int m = 0; m < MODELS; m++) out.t[m].diff.push_back((m < PARTS ? lp[m] : fair_lp + std::log(mixp)) - fair_lp);
-            lps.push_back(lp); lpn.push_back(ln); lpr.push_back(lr); lpm.push_back(lm);
+            std::array<double, NETS> ln; std::array<double, EXPERTS> lr; std::array<double, NMAC> lm; double rn[NETS], rm[NMAC];
+            for (int k = 0; k < NETS; k++) { rn[k] = range(net_off[k], net_off[k + 1]); ln[k] = lg(rn[k]); }
+            for (int e = 0; e < EXPERTS; e++) lr[e] = lg(rc[off[3] + e]);
+            for (int j = 0; j < NMAC; j++) { rm[j] = range(mac_off[j], mac_off[j + 1]); lm[j] = lg(rm[j]); }
+            const double rf = range(off[1], off[2]);
+            std::array<std::array<double, PARTS>, NG> lpg; std::array<double, NG> mixg; double part[PARTS] = {}, mixp = 0;
+            for (int g = 0; g < NG; g++) {  // every gamma's parts and mixture, P / fair
+                double pn = 0, pr = 0, pm = 0;
+                for (int k = 0; k < NETS; k++) pn += Wnet[g][k] * rn[k];
+                for (int e = 0; e < EXPERTS; e++) pr += Wrad[g][e] * rc[off[3] + e];
+                for (int j = 0; j < NMAC; j++) pm += Wmac[g][j] * rm[j];
+                const double pp[PARTS] = {rc[0], rf, pn, pr, pm};
+                mixg[g] = 0;
+                for (int m = 0; m < PARTS; m++) { lpg[g][m] = lg(pp[m]); mixg[g] += Alpha[g][m] * pp[m]; part[m] += meta[g] * pp[m]; }
+                mixp += meta[g] * mixg[g];
+            }
+            std::array<double, PARTS> lp; for (int m = 0; m < PARTS; m++) lp[m] = lg(part[m]);
+            if (scored) {
+                for (int m = 0; m < MODELS; m++) out.t[m].diff.push_back((m < PARTS ? lp[m] : lg(mixp)) - fair_lp);
+                for (int g = 0; g < NG; g++) gll[g] += std::log(mixg[g]);
+            }
+            lps_g.push_back(lpg); mix_g.push_back(mixg); lpn.push_back(ln); lpr.push_back(lr); lpm.push_back(lm);
         }
         if (scored) {
             if (out.first_night.empty()) out.first_night = R[t0].date;
@@ -261,13 +294,18 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             }
         }
         // ---- learn from the night's real rounds: weights, the draw map, networks, filter
-        for (auto& lp : lps) for (int m = 0; m < PARTS; m++) lw[m] += lp[m];
-        for (auto& ln : lpn) for (int k = 0; k < NETS; k++) lw_net[k] += ln[k];
-        for (auto& lr : lpr) for (int e = 0; e < EXPERTS; e++) lw_rad[e] += lr[e];
-        for (auto& lm : lpm) for (int j = 0; j < NMAC; j++) lw_mac[j] += lm[j];
+        for (size_t r = 0; r < lpn.size(); r++) for (int g = 0; g < NG; g++) {  // each gamma forgets, then adds the round
+            const double y = GAMMAS[g];
+            for (int m = 0; m < PARTS; m++) lw[g][m] = y * lw[g][m] + lps_g[r][g][m];
+            for (int k = 0; k < NETS; k++) lw_net[g][k] = y * lw_net[g][k] + lpn[r][k];
+            for (int e = 0; e < EXPERTS; e++) lw_rad[g][e] = y * lw_rad[g][e] + lpr[r][e];
+            for (int j = 0; j < NMAC; j++) lw_mac[g][j] = y * lw_mac[g][j] + lpm[r][j];
+            lw_g[g] += std::log(mix_g[r][g]);  // the gammas themselves: by every real draw, never forgotten
+        }
         std::vector<Order> night_orders; for (int t = t0; t < t1; t++) night_orders.push_back(R[t].order);
         learn_map(map, M, wm[PARTS], night_orders, be);  // the map learns from the mixture's machines, apart from every model
-        for (int t = t0; t < t1; t++) for (auto& hs : hyps) hs.update(R[t], last);
+        double beta[PICK]; map.betas(beta);  // draws back to machines through the same map: the filter and the machine hypotheses
+        for (int t = t0; t < t1; t++) for (auto& hs : hyps) hs.update(R[t], last, beta);
         for (int h = 0; h <= PAIR; h++) { for (int t = t0; t < t1; t++) ctx[h].update(group_key(h, R[t]), prev[h], t - t0); prev[h].clear(); for (int t = t0; t < t1; t++) prev[h].push_back(group_key(h, R[t])); }
         for (int t = t0; t < t1; t++) { RX.insert(RX.end(), X.begin(), X.end()); RB.insert(RB.end(), base, base + POOL); RS.insert(RS.end(), sd, sd + POOL); RO.push_back(R[t].order); }
         const int stored = int(RO.size()), fresh = t1 - t0;
@@ -288,7 +326,7 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             }
         });
         for (int k = 0; k < NETS; k++) { kt_sum += ksum[k]; kt_max += kmaxed[k]; kt_n += C.batches * C.batch; }
-        for (int t = t0; t < t1; t++) assimilate(filter, R[t].order, stream(C.seed, uint64_t(t), 200), be);
+        for (int t = t0; t < t1; t++) assimilate(filter, R[t].order, stream(C.seed, uint64_t(t), 200), be, beta);
         out.log_ev_vs_fair = filter.log_evidence - fair_order * t1;
     }
     std::vector<std::pair<double, double>> tw, mw;
@@ -296,7 +334,10 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
     const double qs[3] = {0.05, 0.5, 0.95};
     for (int i = 0; i < 3; i++) { out.tau_q[i] = weighted_quantile(tw, qs[i]); out.memory_q[i] = weighted_quantile(mw, qs[i]); }
     out.resamples = filter.resamples;
-    normalise(lw, out.alpha, PARTS); normalise(lw_net, out.nets, NETS); normalise(lw_rad, out.radix, EXPERTS); normalise(lw_mac, out.mac, NMAC);
+    normalise(lw_g, out.gamma_w, NG);
+    { double A[NG][PARTS], Nn[NG][NETS], Rr[NG][EXPERTS], Mm[NG][NMAC];
+      gamma_weights(lw, out.gamma_w, A, out.alpha); gamma_weights(lw_net, out.gamma_w, Nn, out.nets); gamma_weights(lw_rad, out.gamma_w, Rr, out.radix); gamma_weights(lw_mac, out.gamma_w, Mm, out.mac); }
+    for (int g = 0; g < NG; g++) out.gamma_ll[g] = gll[g];
     out.nudge_rms = rms_n ? std::sqrt(rms_sum / rms_n) : 0; out.spread_rms = rms_n ? std::sqrt(spread_sum / rms_n) : 0;
     for (int k = 0; k < PICK; k++) { out.map_m[k] = map.m[k]; out.map_sd[k] = std::sqrt(map.v[k]); }
     out.k_forecast = kf_n ? kf_sum / kf_n : 0; out.k_train = kt_n ? kt_sum / kt_n : 0; out.train_at_kmax = kt_n ? kt_max / kt_n : 0;
@@ -317,7 +358,9 @@ static void write_outcome(FILE* f, const Outcome& o, double p4, double p3, const
     for (int k = 0; k < PICK; k++) std::fprintf(f, "%s%.5f", k ? ", " : "", std::exp(o.map_m[k]));
     std::fprintf(f, "], \"log_beta_sd\": [");
     for (int k = 0; k < PICK; k++) std::fprintf(f, "%s%.5f", k ? ", " : "", o.map_sd[k]);
-    std::fprintf(f, "]},\n%s\"radix\": {\"bases\": {", ind);
+    std::fprintf(f, "]},\n%s\"forgetting\": [", ind);
+    for (int g = 0; g < NG; g++) std::fprintf(f, "%s{\"gamma\": %g, \"weight\": %.6f, \"log_lik_ratio\": %.4f}", g ? ", " : "", GAMMAS[g], o.gamma_w[g], o.gamma_ll[g]);
+    std::fprintf(f, "],\n%s\"radix\": {\"bases\": {", ind);
     for (int b = 0; b < NBASES; b++) { double s = 0; for (int r = 0; r < RULES; r++) s += o.radix[b * RULES + r]; std::fprintf(f, "%s\"%d\": %.6f", b ? ", " : "", PRIMES[b], s); }
     std::fprintf(f, "}, \"rules\": {");
     for (int r = 0; r < RULES; r++) { double s = 0; for (int b = 0; b < NBASES; b++) s += o.radix[b * RULES + r]; std::fprintf(f, "%s\"%s\": %.6f", r ? ", " : "", RULE_NAMES[r], s); }
@@ -342,6 +385,8 @@ static void print_outcome(const char* label, const Outcome& o, double p4, double
                 o.first_night.c_str(), o.tau_q[1], o.tau_q[0], o.tau_q[2], o.memory_q[1], o.log_ev_vs_fair, o.alpha[0], o.alpha[1], o.alpha[2], o.alpha[3], o.alpha[4]);
     std::printf("  draw map beta by position:"); for (int k = 0; k < PICK; k++) std::printf(" %.3f", std::exp(o.map_m[k]));
     std::printf("; networks: nudge rms %.4f, spread rms %.4f, machines per forecast %.1f, per training round %.1f (%.1f%% at the cap)\n", o.nudge_rms, o.spread_rms, o.k_forecast, o.k_train, 100 * o.train_at_kmax);
+    std::printf("  forgetting, gamma (weight, mixture log score vs fair):"); for (int g = 0; g < NG; g++) std::printf(" %g (%.3f, %+.2f)", GAMMAS[g], o.gamma_w[g], o.gamma_ll[g]);
+    std::printf("\n");
     if (o.ctx_n) std::printf("  schedule forecast hit rate: machine %.1f%%, ball set %.1f%%, pair %.1f%%\n", 100 * o.ctx_hits[0] / o.ctx_n, 100 * o.ctx_hits[1] / o.ctx_n, 100 * o.ctx_hits[2] / o.ctx_n);
     std::printf("  %-20s %10s %8s %8s %9s %8s %9s %8s\n", "model", "logLR", "p", "4+ rate", "(chance)", "p", "3+ line", "p");
     for (int m = 0; m < MODELS; m++) {
