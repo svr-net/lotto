@@ -90,6 +90,16 @@ struct Mapped {
         }
         return lp;
     }
+    // ball k of the six from component c, among those not yet in d, by the uniform u in [0, 1)
+    int draw_ball(int c, int k, Mask d, double u) const {
+        const double* p = at(c, k); double tot = 0;
+        for (int i = 0; i < POOL; i++) if (!(d >> i & 1)) tot += p[i];
+        u *= tot; int i = 0;
+        for (; i < POOL - 1; i++) { if (d >> i & 1) continue; u -= p[i]; if (u < 0) break; }
+        while (d >> i & 1) i--;
+        return i;
+    }
+    int pick(const std::vector<double>& cum, Rng& r) const { return std::min(C - 1, int(std::upper_bound(cum.begin(), cum.end(), u53(r) * cum.back()) - cum.begin())); }
     // M draws of six: a component by weight w (one per component, need not be normalised), then ball by ball
     std::vector<Mask> sample(const std::vector<double>& w, int M, uint64_t seed, Backend& be) const {
         std::vector<double> cum(C); double t = 0;
@@ -98,20 +108,60 @@ struct Mapped {
         be.parallel(M, [&](int a, int b) {
             for (int s = a; s < b; s++) {
                 Rng r{stream(seed, uint64_t(s), 4)};
-                const int c = std::min(C - 1, int(std::upper_bound(cum.begin(), cum.end(), u53(r) * t) - cum.begin()));
-                Mask d = 0;
-                for (int k = 0; k < PICK; k++) {
-                    const double* p = at(c, k); double tot = 0;
-                    for (int i = 0; i < POOL; i++) if (!(d >> i & 1)) tot += p[i];
-                    double u = u53(r) * tot; int i = 0;
-                    for (; i < POOL - 1; i++) { if (d >> i & 1) continue; u -= p[i]; if (u < 0) break; }
-                    while (d >> i & 1) i--;
-                    d |= Mask(1) << i;
-                }
+                const int c = pick(cum, r); Mask d = 0;
+                for (int k = 0; k < PICK; k++) d |= Mask(1) << draw_ball(c, k, d, u53(r));
                 out[s] = d;
             }
         });
         return out;
+    }
+    // P(4+ of the six in `set` | component c and the first four out, d4 holding h of the set), exactly: summed over
+    // every pair the 5th and 6th balls could be.  P(both in X) = sum_{i in X} p5_i / T5 * (X6 - p6_i) / (T6 - p6_i).
+    double tail4(int c, Mask set, Mask d4, int h) const {
+        if (h >= 4) return 1;
+        if (h <= 1) return 0;
+        const double* p5 = at(c, PICK - 2); const double* p6 = at(c, PICK - 1);
+        const Mask x = h == 3 ? ~set : set;  // h = 3: 1 - P(both out); h = 2: P(both in)
+        double t5 = 0, t6 = 0, x6 = 0;
+        for (int i = 0; i < POOL; i++) if (!(d4 >> i & 1)) { t5 += p5[i]; t6 += p6[i]; if (x >> i & 1) x6 += p6[i]; }
+        double both = 0;
+        for (int i = 0; i < POOL; i++) if (!(d4 >> i & 1) && (x >> i & 1)) both += p5[i] * std::max(0.0, x6 - p6[i]) / std::max(1e-300, t6 - p6[i]);
+        both /= std::max(1e-300, t5);
+        return h == 3 ? 1 - both : both;
+    }
+    // P(4+ in `set` | component c and the first three out, d3 holding h of the set), exactly: the 4th ball summed over,
+    // then tail4. h = 0 cannot reach 4; at h = 1 only a 4th ball in the set can.
+    double tail3(int c, Mask set, Mask d3, int h) const {
+        if (h == 0) return 0;
+        const double* p4 = at(c, PICK - 3); double t4 = 0, s = 0;
+        for (int j = 0; j < POOL; j++) if (!(d3 >> j & 1)) t4 += p4[j];
+        for (int j = 0; j < POOL; j++) {
+            if (d3 >> j & 1) continue;
+            const bool in = set >> j & 1;
+            if (h == 1 && !in) continue;
+            s += p4[j] * (h + in >= 4 ? 1.0 : tail4(c, set, d3 | Mask(1) << j, h + in));
+        }
+        return s / std::max(1e-300, t4);
+    }
+    // The chance of 4+ of the six in `set` under the mixture w, Rao-Blackwellised: M simulated first threes (a
+    // component by weight, then three balls), each worth its exact conditional chance tail3 rather than a 0 or 1.
+    // Unbiased, with a variance never above the plain count's; se (optional) its standard error.
+    double chance4(const std::vector<double>& w, Mask set, int M, uint64_t seed, Backend& be, double* se = nullptr) const {
+        std::vector<double> cum(C); double t = 0;
+        for (int c = 0; c < C; c++) cum[c] = t += w[c];
+        std::vector<double> v(M);
+        be.parallel(M, [&](int a, int b) {
+            for (int s = a; s < b; s++) {
+                Rng r{stream(seed, uint64_t(s), 5)};
+                const int c = pick(cum, r); Mask d = 0;
+                for (int k = 0; k < PICK - 3; k++) d |= Mask(1) << draw_ball(c, k, d, u53(r));
+                v[s] = tail3(c, set, d, std::popcount(d & set));
+            }
+        });
+        double m = 0, q = 0; for (double x : v) m += x;  // summed in order: the same on every backend
+        m /= M; for (double x : v) q += (x - m) * (x - m);
+        if (se) *se = M > 1 ? std::sqrt(q / (M - 1) / M) : 0;
+        return m;
     }
 };
 

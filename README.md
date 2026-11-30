@@ -7,7 +7,10 @@ https://svr-net.github.io/lotto/.
 ## What's here
 
 - `data/uk_lotto_full.csv`: every draw since 1994, with the order the balls came out (`scripts/fetch_merseyworld.py`
-  updates it).
+  updates it). When merseyworld is unreachable, `scripts/fetch_lottery_co_uk.py` appends the missing nights from
+  lottery.co.uk instead (from draw 3227 on). The two sources agree on every set drawn but not always on the order the
+  balls came out: over the 16 nights to 21 Nov 2026 they differ in 18 of 32 rounds, nearly every second round, and on
+  the machine and ball set on 3 nights. `--check` compares the CSV's last night with lottery.co.uk.
 - `sim/`: everything is computed in C++, built on Alpine by `sim/Dockerfile`.
   - `assimilate.cpp`: the driver. Before every real draw night of the 59-ball era it makes five forecasts from the
     draws before it, and every round that night resets them:
@@ -30,7 +33,10 @@ https://svr-net.github.io/lotto/.
     training all go through it.
     The mixture of the five, at equal prior weight and reweighted by every real draw, chooses the 15 numbers most
     likely to hold 4+ of the six; they are laid out as a "3 if 4" wheel (15 lines, a 3-match line whenever 4 of the
-    six are among the 15). The same pipeline runs on simulated machines with a planted bias, to show what it finds
+    six are among the 15). Each forecast also states its own chance of 4+ for its 15, given what it knew before the
+    night (Rao-Blackwellised: the first three balls simulated, the last three summed over exactly, about six times
+    less noise than counting simulated draws); round by round these stated chances are checked for calibration
+    (exact Poisson-binomial) and scored against the exact chance any 15 have (Brier and log score). The same pipeline runs on simulated machines with a planted bias, to show what it finds
     when there is something to find (on every machine, or on one machine only). Every hypothesis, ball position
     included, is also tested on its own against 100 fair histories with the real machines and ball sets.
     Nothing is tuned by hand.
