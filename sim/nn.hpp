@@ -28,8 +28,9 @@
 struct NestedMC { double tol = 0.02; int k0 = 8, kmax = 128; };  // compute and accuracy only: none of these leans a forecast
 
 struct Mlp {
-    // inputs: 7 from the filter and the draws, 10 from the radix digits (one per base), 1 from the machine-aware model
-    static constexpr int F = 18, HMAX = 32;
+    // inputs: 7 from the filter and the draws, 10 from the radix digits (one per base), 1 from the machine-aware model,
+    // 1 from the conditional probabilities (conditional.hpp: the combined log-lift)
+    static constexpr int F = 19, HMAX = 32;
     int H, N1, N2, N3, N4, N5, NP;  // layout: W1[H][F] b1[H] W2[H][H] b2[H] W3[2][H] b3[2]  (output 0: mu, 1: s)
     std::vector<double> p, m, v; long t = 0;
     double lr = 1e-3, decay = 0, penalty = 1.0;  // penalty: on the mean squared nudge and log-scale

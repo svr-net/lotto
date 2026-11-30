@@ -181,8 +181,8 @@ def tables(R):
     last_seen, W = [-1] * POOL, 20
     recent = [0] * POOL
     for t in range(T):
-        if t >= W:
-            for i in R[t - W]["set"]:
+        if t > W:  # the window holds rounds t-W .. t-1
+            for i in R[t - W - 1]["set"]:
                 recent[i] -= 1
         if t >= 1:
             f = features(R, t, last_seen, recent)
@@ -321,8 +321,8 @@ def predict(R, start, prior=None):
     res = {n: {"rounds": 0, "hits4": 0, "dlog": []} for n in names}
     strength = {r: [] for r in RULES}
     for t in range(T):
-        if t >= W:
-            for i in R[t - W]["set"]:
+        if t > W:  # the window holds rounds t-W .. t-1
+            for i in R[t - W - 1]["set"]:
                 recent[i] -= 1
         f = features(R, t, last_seen, recent)
         if t >= 1 and R[t]["date"] >= start:
