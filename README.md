@@ -27,7 +27,9 @@ https://svr-net.github.io/lotto/.
     Every forecast is a distribution over machines; how a machine becomes a draw is a separate map (`drawmap.hpp`):
     ball k of the six in proportion to its probability to a power beta_k per position (1 = Plackett-Luce), learned
     on its own, walk-forward, by a Laplace step on every real order. Scores, simulated draws and the networks'
-    training all go through it.
+    training all go through it, and the filter and the machine hypotheses read each draw back to machines through it.
+    How fast every weight forgets old draws is learned too: five rates (never, 0.999 ... 0.95 a round) side by side,
+    each weighted by how well its mixture predicted the nights before, so the backtest stays out of sample.
     The mixture of the five, at equal prior weight and reweighted by every real draw, chooses the 15 numbers most
     likely to hold 4+ of the six; they are laid out as a "3 if 4" wheel (15 lines, a 3-match line whenever 4 of the
     six are among the 15). The same pipeline runs on simulated machines with a planted bias, to show what it finds
