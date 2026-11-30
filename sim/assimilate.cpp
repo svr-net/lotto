@@ -23,7 +23,9 @@
 // holding 4+ of the six (hill-climbing by swaps), and, on fresh draws, to state its own chance of 4+. The mixture's
 // 15 are the wheel: 15 lines of the "3 if 4" design, at least one line matching 3 whenever 4 of the six are among them.
 // Scored from --start: the exact log-probability each forecast gave the real set against fair's (sign-flip test),
-// the real rounds with 4+ among its 15 and with a 3+ line, against exact chance.
+// the real rounds with 4+ among its 15 and with a 3+ line, against exact chance; and each forecast's stated chance of
+// 4+ for its 15 (Rao-Blackwellised: the first three balls simulated, the last three summed exactly), round by round:
+// calibrated against what came (Poisson-binomial) and scored against exact chance (Brier, event log score).
 // Reverse-engineering: every physical hypothesis's evidence on the real draws, ranked among --nulls fair histories with
 // the real machines and ball sets (reverse.hpp).
 // Validation: the same pipeline on simulated histories from a machine with six numbers made likelier by each
@@ -60,7 +62,31 @@ constexpr int PARTS = 5, MODELS = PARTS + 1;  // fair, filter, network, radix, m
 static const char* MODEL_NAMES[MODELS] = {"fair", "particle filter", "filter + neural net", "radix digits", "reverse-engineered machine", "mixture"};
 constexpr int BASE_F = 7;
 
-struct Tally { std::vector<double> diff; int rounds = 0, hits4 = 0, line3 = 0, nights = 0; double forecast4 = 0; };
+struct Tally {
+    std::vector<double> diff; int rounds = 0, hits4 = 0, line3 = 0, nights = 0;
+    std::vector<double> f4; std::vector<char> y4;  // per round: the model's own chance of 4+ for its 15, chosen before the night, and whether 4+ came
+};
+// How good the stated conditional chances P(4+ | the model's forecast) were, round by round, against the exact chance p4
+// any 15 have. calib_p: two-sided, of the real count of 4+ rounds under the model's own chances (Poisson-binomial, exact);
+// a low p means the stated chances were wrong, whatever they were. Brier skill and the event log score: above 0 when the
+// stated chances beat p4's on the rounds that came, p_event from flipping the signs of the per-round differences.
+struct Calib { double forecast4 = 0, expected = 0, calib_p = 1, brier_skill = 0, event_log = 0, p_event = 1; };
+static Calib calibrate(const Tally& T, double p4, uint64_t seed) {
+    Calib c; const int n = int(T.f4.size()); if (!n) return c;
+    std::vector<double> pb(n + 1, 0.0), d(n); pb[0] = 1;  // the distribution of the count of 4+ rounds under the stated chances
+    double bs = 0, b0 = 0;
+    for (int t = 0; t < n; t++) {
+        const double f = std::clamp(T.f4[t], 1e-9, 1 - 1e-9); const int y = T.y4[t];
+        for (int k = t + 1; k >= 0; k--) pb[k] = pb[k] * (1 - f) + (k ? pb[k - 1] * f : 0);
+        c.expected += f; bs += (y - f) * (y - f); b0 += (y - p4) * (y - p4);
+        d[t] = y ? std::log(f / p4) : std::log1p(-f) - std::log1p(-p4); c.event_log += d[t];
+    }
+    int h = 0; for (char y : T.y4) h += y;
+    double lo = 0, hi = 0; for (int k = 0; k <= n; k++) { if (k <= h) lo += pb[k]; if (k >= h) hi += pb[k]; }
+    c.forecast4 = c.expected / n; c.calib_p = std::min(1.0, 2 * std::min(lo, hi)); c.brier_skill = b0 > 0 ? 1 - bs / b0 : 0;
+    c.p_event = sign_flip_p(d, 20000, seed);
+    return c;
+}
 struct Played {  // one real round as the wheel played it: chosen before the night, scored after
     std::string date; std::string machine, ball_set; Mask draw, set; int lines3 = 0, best = 0, money = 0, slot = 0;
 };
@@ -73,7 +99,7 @@ struct Outcome {
     double k_forecast = 0, k_train = 0, train_at_kmax = 0;  // the networks' nested Monte Carlo: mean machines per forecast and per training round
     double ctx_logp[3] = {}, ctx_hits[3] = {}; int ctx_n = 0;  // forecasting the machine, the ball set and the pair: log score, hits
     int rounds = 0, nights = 0; std::string first_night, last_night;
-    Mask next15 = 0; double next_forecast4 = 0; std::string next_night; std::array<double, POOL> next_q{};
+    Mask next15 = 0; double next_forecast4 = 0, next_forecast4_se = 0; std::string next_night; std::array<double, POOL> next_q{};
 };
 
 static std::string next_draw_date(const std::string& d) {  // the next Wednesday or Saturday
@@ -208,7 +234,7 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         if (next) {  // the next draw: the mixture's 15 are the wheel
             auto draws = M.sample(wm[PARTS], C.samples * 2, stream(ns, 1), be);
             out.next15 = best_fifteen(draws, top_set(marginal(wm[PARTS]), SET));
-            out.next_forecast4 = double(count4(M.sample(wm[PARTS], C.samples * 2, stream(ns, 2), be), out.next15)) / (C.samples * 2);
+            out.next_forecast4 = M.chance4(wm[PARTS], out.next15, C.samples * 2, stream(ns, 2), be, &out.next_forecast4_se);
             out.next_night = next_draw_date(R.back().date);
             out.next_q = marginal(wm[PARTS]);
             break;
@@ -238,11 +264,13 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
                 Mask set;
                 if (m == 0) { Rng r{stream(ns, 9)}; set = 0; while (std::popcount(set) < SET) set |= Mask(1) << r.below(POOL); }  // chance: any 15
                 else set = best_fifteen(M.sample(wm[m], C.samples, stream(ns, 10 + m), be), top_set(marginal(wm[m]), SET));
-                auto fresh = M.sample(wm[m], C.samples, stream(ns, 20 + m), be);  // the model's own chance of 4+, on draws the choice never saw
-                Tally& T = out.t[m]; T.nights++; T.forecast4 += double(count4(fresh, set)) / C.samples;
+                // the model's own chance of 4+ for its 15, on draws the choice never saw (fair: any 15, exactly)
+                const double f4 = m == 0 ? fair_p4() : M.chance4(wm[m], set, C.samples, stream(ns, 20 + m), be);
+                Tally& T = out.t[m]; T.nights++;
                 Wheel w = wheel_of(set);
                 for (int t = t0; t < t1; t++) {
-                    T.rounds++; T.hits4 += std::popcount(R[t].draw & set) >= 4;
+                    const bool hit = std::popcount(R[t].draw & set) >= 4;
+                    T.rounds++; T.hits4 += hit; T.f4.push_back(f4); T.y4.push_back(hit);
                     int best = 0; for (Mask l : w.lines) best = std::max(best, std::popcount(R[t].draw & l));
                     T.line3 += best >= 3;
                     if (m == MODELS - 1) {
@@ -330,10 +358,13 @@ static void write_outcome(FILE* f, const Outcome& o, double p4, double p3, const
     std::fprintf(f, "},\n%s\"models\": {\n", ind);
     for (int m = 0; m < MODELS; m++) {
         const Tally& T = o.t[m]; double sum = 0; for (double d : T.diff) sum += d;
+        const Calib c = calibrate(T, p4, 5252 + m);
         std::fprintf(f, "%s \"%s\": {\"log_lik_ratio\": %.4f, \"per_round\": %.6f, \"p_better\": %.4f, \"rounds\": %d, \"hits4\": %d, \"rate4\": %.5f, \"p4\": %.4f, \"forecast4\": %.5f,"
+                        " \"expected4\": %.3f, \"calib_p\": %.4f, \"brier_skill\": %.6f, \"event_log_score\": %.4f, \"p_event\": %.4f,"
                         " \"line3\": %d, \"rate3\": %.5f, \"p3\": %.4f}%s\n",
                      ind, MODEL_NAMES[m], sum, T.diff.empty() ? 0 : sum / T.diff.size(), m ? sign_flip_p(T.diff, 20000, 4242 + m) : 1.0, T.rounds, T.hits4, double(T.hits4) / T.rounds,
-                     binom_sf(T.rounds, T.hits4, p4), T.forecast4 / std::max(1, T.nights), T.line3, double(T.line3) / T.rounds, binom_sf(T.rounds, T.line3, p3), m + 1 < MODELS ? "," : "");
+                     binom_sf(T.rounds, T.hits4, p4), c.forecast4, c.expected, c.calib_p, c.brier_skill, c.event_log, m ? c.p_event : 1.0,
+                     T.line3, double(T.line3) / T.rounds, binom_sf(T.rounds, T.line3, p3), m + 1 < MODELS ? "," : "");
     }
     std::fprintf(f, "%s}", ind);
 }
@@ -343,11 +374,12 @@ static void print_outcome(const char* label, const Outcome& o, double p4, double
     std::printf("  draw map beta by position:"); for (int k = 0; k < PICK; k++) std::printf(" %.3f", std::exp(o.map_m[k]));
     std::printf("; networks: nudge rms %.4f, spread rms %.4f, machines per forecast %.1f, per training round %.1f (%.1f%% at the cap)\n", o.nudge_rms, o.spread_rms, o.k_forecast, o.k_train, 100 * o.train_at_kmax);
     if (o.ctx_n) std::printf("  schedule forecast hit rate: machine %.1f%%, ball set %.1f%%, pair %.1f%%\n", 100 * o.ctx_hits[0] / o.ctx_n, 100 * o.ctx_hits[1] / o.ctx_n, 100 * o.ctx_hits[2] / o.ctx_n);
-    std::printf("  %-20s %10s %8s %8s %9s %8s %9s %8s\n", "model", "logLR", "p", "4+ rate", "(chance)", "p", "3+ line", "p");
+    std::printf("  %-20s %10s %8s %8s %9s %8s %9s %8s %9s %8s %9s\n", "model", "logLR", "p", "4+ rate", "(chance)", "p", "3+ line", "p", "own 4+", "calib p", "event LS");
     for (int m = 0; m < MODELS; m++) {
         const Tally& T = o.t[m]; double sum = 0; for (double d : T.diff) sum += d;
-        std::printf("  %-20s %+10.3f %8.4f %7.2f%% %8.2f%% %8.4f %8.2f%% %8.4f\n", MODEL_NAMES[m], sum, m ? sign_flip_p(T.diff, 20000, 4242 + m) : 1.0,
-                    100.0 * T.hits4 / T.rounds, 100 * p4, binom_sf(T.rounds, T.hits4, p4), 100.0 * T.line3 / T.rounds, binom_sf(T.rounds, T.line3, p3));
+        const Calib c = calibrate(T, p4, 5252 + m);
+        std::printf("  %-20s %+10.3f %8.4f %7.2f%% %8.2f%% %8.4f %8.2f%% %8.4f %8.3f%% %8.4f %+9.3f\n", MODEL_NAMES[m], sum, m ? sign_flip_p(T.diff, 20000, 4242 + m) : 1.0,
+                    100.0 * T.hits4 / T.rounds, 100 * p4, binom_sf(T.rounds, T.hits4, p4), 100.0 * T.line3 / T.rounds, binom_sf(T.rounds, T.line3, p3), 100 * c.forecast4, c.calib_p, c.event_log);
     }
 }
 static void write_exports(const std::string& dir, const Outcome& o) {  // the wheel's lines for entering in the app, and as CSV
@@ -391,7 +423,7 @@ int main(int argc, char** argv) {
     if (real_on) {
         real = run(R, C, *be, true);
         print_outcome("real draws", real, p4, p3);
-        std::printf("  wheel for %s: %s (the mixture's own chance of 4+: %.2f%%)\n", real.next_night.c_str(), mask_json(real.next15).c_str(), 100 * real.next_forecast4);
+        std::printf("  wheel for %s: %s (the mixture's own chance of 4+: %.3f%% +- %.3f%%)\n", real.next_night.c_str(), mask_json(real.next15).c_str(), 100 * real.next_forecast4, 100 * real.next_forecast4_se);
         std::fflush(stdout);
         if (exports != "none") write_exports(exports, real);
     }
@@ -435,7 +467,7 @@ int main(int argc, char** argv) {
         double qn[POOL], tq = 0; for (int i = 0; i < POOL; i++) tq += q[i];
         for (int i = 0; i < POOL; i++) qn[i] = q[i] / tq;
         const Mapped planted_machine(Mixture::single(qn), DrawMap{}, *be);  // the planted machine draws by Plackett-Luce: the map at beta = 1
-        double oracle = double(count4(planted_machine.sample({1.0}, 400000, stream(C.seed, 8000 + v), *be), best)) / 400000;
+        double oracle = planted_machine.chance4({1.0}, best, 400000, stream(C.seed, 8000 + v), *be);
         if (on_machine) { double share = double(most) / R.size(); oracle = share * oracle + (1 - share) * p4; }  // planted only on its machine's rounds
         Outcome o = run(S, C, *be, false);
         char label[96]; std::snprintf(label, sizeof label, "simulated machine, six numbers +%.0f%%%s", 100 * d, on_machine ? (" on " + target + " only").c_str() : "");
@@ -467,7 +499,7 @@ int main(int argc, char** argv) {
             first = false;
         }
         std::fprintf(f, "]}");
-        std::fprintf(f, ",\n  \"next\": {\"night\": \"%s\", \"numbers\": %s, \"forecast4\": %.5f, \"lines\": [", real.next_night.c_str(), mask_json(real.next15).c_str(), real.next_forecast4);
+        std::fprintf(f, ",\n  \"next\": {\"night\": \"%s\", \"numbers\": %s, \"forecast4\": %.5f, \"forecast4_se\": %.5f, \"lines\": [", real.next_night.c_str(), mask_json(real.next15).c_str(), real.next_forecast4, real.next_forecast4_se);
         Wheel nw = wheel_of(real.next15);
         for (size_t l = 0; l < nw.lines.size(); l++) std::fprintf(f, "%s%s", l ? ", " : "", mask_json(nw.lines[l]).c_str());
         std::fprintf(f, "], \"weights\": [");

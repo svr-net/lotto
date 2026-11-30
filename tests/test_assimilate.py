@@ -31,6 +31,11 @@ def test_finds_a_planted_bias_and_not_a_fair_one(tmp_path):
     assert m["log_lik_ratio"] > 50 and m["p_better"] < 0.01 and m["p4"] < 0.01
     assert biased["filter"]["tau"][1] > 0.08 and biased["mixture_weights"]["fair"] < 0.01
     assert abs(r["chance"]["rate4"] - 0.031702) < 1e-5 and abs(r["chance"]["rate3"] - 0.1143) < 1e-3
+    # the stated conditional chance of 4+: exact for fair, calibrated on the fair history, and higher where there is a bias to know
+    ff = fair["models"]["fair"]
+    assert abs(ff["forecast4"] - r["chance"]["rate4"]) < 1e-5 and ff["calib_p"] > 0.001
+    assert all(0 <= v["calib_p"] <= 1 and abs(v["expected4"] - v["forecast4"] * v["rounds"]) < 0.01 for v in fair["models"].values())
+    assert m["forecast4"] > 1.5 * r["chance"]["rate4"] and m["event_log_score"] > 0 and m["calib_p"] > 0.001
 
 
 @needs_bin
