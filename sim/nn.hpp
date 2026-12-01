@@ -2,7 +2,8 @@
 // (F features -> H -> H -> 2, tanh) whose output is a distribution, not a point: for each number, the mean mu of a
 // nudge to its log-weight and the log-scale s of its spread, sigma = sd * e^s, where sd is the filter's own
 // uncertainty about that number. The network's forecast is therefore a distribution over machines,
-//     z = filter's log-forecast + mu + sigma * eps,   eps ~ N(0, 1) per number,
+//     z = filter's log-forecast + conditional log-lift + mu + sigma * eps,   eps ~ N(0, 1) per number,
+// with sd the filter's and the conditional cells' uncertainty together (conditional.hpp; the driver sets both),
 // and what draws a machine z produces is not the network's business: the separate draw map (drawmap.hpp) says.
 //
 // Adaptive nested Monte Carlo. The probability the network gives a draw is an expectation over its machines of the

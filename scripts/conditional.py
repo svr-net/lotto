@@ -310,7 +310,7 @@ def eb_strength(cells, p=P0):
     Q = sum((k - n * p) ** 2 / (n * p * (1 - p)) for n, k in cells)
     denom = N - sum(n * n for n, _ in cells) / N
     tau2 = (Q - (len(cells) - 1)) * p * (1 - p) / denom if denom > 0 else 0
-    return p * (1 - p) / tau2 - 1 if tau2 > 1e-12 else 1e12
+    return max(1.0, p * (1 - p) / tau2 - 1) if tau2 > 1e-12 else 1e12  # at least one observation's worth
 
 
 def predict(R, start, prior=None):

@@ -9,7 +9,9 @@
 //   neural network    a distribution over machines around the filter's forecast, a mean nudge and a spread per number,
 //                     from a small MLP (nn.hpp), estimated by adaptive nested Monte Carlo, on the filter's estimate and
 //                     uncertainty, gaps, recent and first-ball counts and the radix digit lifts in every prime base,
-//                     the conditional log-lift, inputs standardised by running statistics; a family over learning rate and penalty, weighted by
+//                     the conditional log-lift, inputs standardised by running statistics; its nested Monte Carlo
+//                     centred on the filter's forecast times the conditional lift, its spread the filter's and the
+//                     conditional cells' posterior uncertainty together; a family over learning rate and penalty, weighted by
 //                     how well each predicted the real draws;
 //   radix digits      80 digit strategies in the first ten prime bases (radix.hpp), weighted the same way;
 //   reverse-engineered machine   the physical hypotheses of reverse.hpp that forecast sets (a bias per machine, per
@@ -206,18 +208,26 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         // conditional probability: every rule's P(drawn | the number's cell), machine and ball set over their forecast
         std::map<std::string, double> cmach, cset;
         for (int sl = 0; sl < slots; sl++) { for (auto& [k, pk] : ctx[MACHINE].predict(prev[MACHINE], sl)) cmach[k] += pk / slots; for (auto& [k, pk] : ctx[BALL_SET].predict(prev[BALL_SET], sl)) cset[k] += pk / slots; }
-        std::vector<double> cq; double cfeat[POOL], cprior[CRULES];
-        cond.forecast(cmach, cset, cq, cfeat, cprior);
+        std::vector<double> cq, cv; double cfeat[POOL], cprior[CRULES];
+        cond.forecast(cmach, cset, cq, cfeat, cprior, &cv);
         double wcond[CEXPERTS]; normalise(lw_cond, wcond, CEXPERTS);
+        // the networks' nested Monte Carlo is reset on the conditional distribution: its centre is the filter's
+        // log-forecast plus the conditional part's log-lift (its experts by their weights), its spread the filter's
+        // uncertainty and the conditional cells' posterior uncertainty together
+        double clift[POOL], csd[POOL];
+        for (int i = 0; i < POOL; i++) {
+            double q = 0, v = 0; for (int e = 0; e < CEXPERTS; e++) { q += wcond[e] * cq[size_t(e) * POOL + i]; v += wcond[e] * cv[size_t(e) * POOL + i]; }
+            clift[i] = std::log(POOL * q); csd[i] = std::sqrt(sd[i] * sd[i] + v);
+        }
         std::vector<double> raw(POOL * Mlp::F), X; double base[POOL];
         features(R, t0, marg, sd, rfeat, macm, cfeat, raw.data());
         X = raw; stdz.apply(X.data()); stdz.update(raw.data());
-        for (int i = 0; i < POOL; i++) base[i] = std::log(marg[i]);
+        for (int i = 0; i < POOL; i++) base[i] = std::log(marg[i]) + clift[i];
         // the networks: each a distribution over machines, sampled by adaptive nested Monte Carlo
         double wnet[NETS]; normalise(lw_net, wnet, NETS);
         std::vector<std::vector<double>> qnet(NETS); int knet[NETS]; double rms = 0, spread = 0;
         std::vector<std::array<double, POOL>> mus(NETS), sigs(NETS);
-        be.parallel(NETS, [&](int a, int b) { for (int k = a; k < b; k++) knet[k] = nets[k].forecast(X.data(), base, sd, C.nmc, stream(ns, 40, k), qnet[k], mus[k].data(), sigs[k].data()); });
+        be.parallel(NETS, [&](int a, int b) { for (int k = a; k < b; k++) knet[k] = nets[k].forecast(X.data(), base, csd, C.nmc, stream(ns, 40, k), qnet[k], mus[k].data(), sigs[k].data()); });
         for (int k = 0; k < NETS; k++) {
             for (int i = 0; i < POOL; i++) { rms += wnet[k] * mus[k][i] * mus[k][i] / POOL; spread += wnet[k] * sigs[k][i] * sigs[k][i] / POOL; }
             kf_sum += knet[k]; kf_n++;
@@ -316,7 +326,7 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         learn_map(map, M, wm[PARTS], night_orders, be);  // the map learns from the mixture's machines, apart from every model
         for (int t = t0; t < t1; t++) for (auto& hs : hyps) hs.update(R[t], last);
         for (int h = 0; h <= PAIR; h++) { for (int t = t0; t < t1; t++) ctx[h].update(group_key(h, R[t]), prev[h], t - t0); prev[h].clear(); for (int t = t0; t < t1; t++) prev[h].push_back(group_key(h, R[t])); }
-        for (int t = t0; t < t1; t++) { RX.insert(RX.end(), X.begin(), X.end()); RB.insert(RB.end(), base, base + POOL); RS.insert(RS.end(), sd, sd + POOL); RO.push_back(R[t].order); }
+        for (int t = t0; t < t1; t++) { RX.insert(RX.end(), X.begin(), X.end()); RB.insert(RB.end(), base, base + POOL); RS.insert(RS.end(), csd, csd + POOL); RO.push_back(R[t].order); }
         const int stored = int(RO.size()), fresh = t1 - t0;
         std::vector<double> ksum(NETS, 0.0), kmaxed(NETS, 0.0);
         be.parallel(NETS, [&](int a, int b) {  // each network trains on the night's rounds and a replay of all earlier ones
