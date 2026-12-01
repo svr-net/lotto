@@ -1,0 +1,102 @@
+# After every draw night: fetch the new draws, rerun the whole pipeline, check it, and publish the next wheel.
+#
+# Lotto is drawn on Wednesday and Saturday evenings (UK time). This runs late that night (UTC), and again the next
+# morning in case lottery.co.uk had not posted the drawn order yet; when nothing new has been posted it stops
+# after the fetch. A run that finds new draws:
+#   1. appends them to data/uk_lotto_full.csv (scripts/fetch_lottery_co_uk.py);
+#   2. builds sim/assimilate and runs it: results/assimilation.json, the wheel's exports (about an hour);
+#   3. runs scripts/conditional.py and scripts/build_report.py;
+#   4. checks the run (scripts/next_draw_check.py: readable, finite, a wheel of 15 for the next night) and runs
+#      the tests; if anything fails, nothing is committed and GitHub emails the failure;
+#   5. commits data and results to main and starts the Pages workflow, so the report shows the new wheel;
+#   6. writes a summary of the night (the new draws, how the wheel did, the next wheel) on the run's page.
+# Run it by hand from the Actions tab ("Run workflow"); tick "force" to rerun the pipeline without new draws.
+name: Next draw
+
+on:
+  schedule:
+    - cron: "41 22 * * 3,6"  # Wednesday and Saturday night
+    - cron: "13 7 * * 4,0"   # Thursday and Sunday morning, if the night's run found nothing yet
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rerun the pipeline even if there are no new draws"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write  # commit the new draws and results
+  actions: write   # start the Pages workflow (pushes made with this workflow's token do not start workflows)
+
+concurrency:
+  group: next-draw
+  cancel-in-progress: false
+
+jobs:
+  next-draw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch new draws
+        id: fetch
+        run: |
+          set -euo pipefail
+          since=$(tail -n 1 data/uk_lotto_full.csv | cut -d, -f1)
+          echo "since=$since" >> "$GITHUB_OUTPUT"
+          python -I scripts/fetch_lottery_co_uk.py
+          if git diff --quiet data/uk_lotto_full.csv; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "No new draws after draw $since." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+            git diff --unified=0 data/uk_lotto_full.csv | grep '^+[0-9]' | cut -c2- >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+
+      - name: Build
+        if: steps.fetch.outputs.new == 'true' || inputs.force
+        run: |
+          set -euo pipefail
+          mkdir -p sim/bin
+          g++ -std=c++20 -O3 -march=x86-64-v2 -Wall -Wextra -Werror -pthread -o sim/bin/assimilate sim/assimilate.cpp
+
+      - name: Run the pipeline
+        if: steps.fetch.outputs.new == 'true' || inputs.force
+        run: |
+          set -euo pipefail
+          ./sim/bin/assimilate | tee assimilate.log
+          if grep -qi 'nan' assimilate.log; then echo "::error::NaN in the run"; exit 1; fi
+          python -I scripts/conditional.py
+          python scripts/build_report.py
+
+      - name: Check
+        if: steps.fetch.outputs.new == 'true' || inputs.force
+        run: |
+          set -euo pipefail
+          python -I scripts/next_draw_check.py --since "${{ steps.fetch.outputs.since }}" --summary summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          pip install --quiet "pytest>=7.0"
+          python -m pytest -q tests/test_assimilate.py
+
+      - name: Commit and publish
+        if: steps.fetch.outputs.new == 'true' || inputs.force
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/uk_lotto_full.csv results
+          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+          last=$(tail -n 1 data/uk_lotto_full.csv | cut -d, -f1,2 | tr , ' ')
+          night=$(python -c 'import json; print(json.load(open("results/assimilation.json"))["real"]["next"]["night"])')
+          git commit -q -m "Draw ${last}: results, wheel for ${night} and report" -m "Automated by .github/workflows/next-draw.yml"
+          git push origin HEAD:main
+          gh workflow run pages.yml --ref main

@@ -71,4 +71,11 @@ python scripts/build_report.py
 
 Merging to `main` publishes the report to GitHub Pages (`.github/workflows/pages.yml`).
 
+After every draw night it runs by itself (`.github/workflows/next-draw.yml`, Wednesday and Saturday at 22:41 UTC, and
+again the next morning at 07:13 UTC). It fetches the new draws from lottery.co.uk, rebuilds and reruns the whole
+pipeline, and checks the run with `scripts/next_draw_check.py` and the tests. It then commits the data and results to
+`main` and republishes the report. Each run's page in the Actions tab summarises the night: the new draws, how the
+wheel did on them and the next wheel. A failed run commits nothing, and GitHub emails the failure. To run it by hand,
+use "Run workflow" in the Actions tab; tick "force" to rerun without new draws.
+
 Every line of six numbers has the same chance of winning. Nothing here changes that.
