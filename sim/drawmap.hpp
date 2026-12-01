@@ -130,6 +130,13 @@ struct Mapped {
         const Mask x = h == 3 ? ~set : set;  // h = 3: 1 - P(both out); h = 2: P(both in)
         double t5 = 0, t6 = 0, x6 = 0;
         for (int i = 0; i < POOL; i++) if (!(d4 >> i & 1)) { t5 += p5[i]; t6 += p6[i]; if (x >> i & 1) x6 += p6[i]; }
+        return tail4_sums(c, set, d4, h, t5, t6, x6);
+    }
+    // the same, given the totals over the balls left: t5, t6 of the 5th and 6th powered probabilities, x6 of the 6th
+    // over X (out of the set when h = 3, in it when h = 2)
+    double tail4_sums(int c, Mask set, Mask d4, int h, double t5, double t6, double x6) const {
+        const double* p5 = at(c, PICK - 2); const double* p6 = at(c, PICK - 1);
+        const Mask x = h == 3 ? ~set : set;
         double both = 0;
         for (int i = 0; i < POOL; i++) if (!(d4 >> i & 1) && (x >> i & 1)) both += p5[i] * std::max(0.0, x6 - p6[i]) / std::max(1e-300, t6 - p6[i]);
         both /= std::max(1e-300, t5);
@@ -139,13 +146,17 @@ struct Mapped {
     // then tail4. h = 0 cannot reach 4; at h = 1 only a 4th ball in the set can.
     double tail3(int c, Mask set, Mask d3, int h) const {
         if (h == 0) return 0;
-        const double* p4 = at(c, PICK - 3); double t4 = 0, s = 0;
-        for (int j = 0; j < POOL; j++) if (!(d3 >> j & 1)) t4 += p4[j];
+        const double* p4 = at(c, PICK - 3); const double* p5 = at(c, PICK - 2); const double* p6 = at(c, PICK - 1);
+        double t4 = 0, t5 = 0, t6 = 0, in6 = 0, out6 = 0, s = 0;  // totals over the balls left after three
+        for (int j = 0; j < POOL; j++) if (!(d3 >> j & 1)) { t4 += p4[j]; t5 += p5[j]; t6 += p6[j]; ((set >> j & 1) ? in6 : out6) += p6[j]; }
         for (int j = 0; j < POOL; j++) {
             if (d3 >> j & 1) continue;
             const bool in = set >> j & 1;
             if (h == 1 && !in) continue;
-            s += p4[j] * (h + in >= 4 ? 1.0 : tail4(c, set, d3 | Mask(1) << j, h + in));
+            if (h + in >= 4) { s += p4[j]; continue; }
+            // after the 4th ball j: the totals less j's share; X is out of the set at 3, in it at 2
+            const double x6 = h + in == 3 ? out6 - (in ? 0 : p6[j]) : in6 - (in ? p6[j] : 0);
+            s += p4[j] * tail4_sums(c, set, d3 | Mask(1) << j, h + in, t5 - p5[j], t6 - p6[j], x6);
         }
         return s / std::max(1e-300, t4);
     }
