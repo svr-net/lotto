@@ -69,16 +69,27 @@ constexpr int PARTS = 6, MODELS = PARTS + 1;  // fair, filter, network, radix, m
 static const char* MODEL_NAMES[MODELS] = {"fair", "particle filter", "filter + neural net", "radix digits", "reverse-engineered machine", "conditional probability", "mixture"};
 constexpr int BASE_F = 7, COND_F = BASE_F + NBASES + 1;  // inputs: 7 base, the radix lifts, the machine forecast, the conditional log-lift
 
+struct Calib { double forecast4 = 0, expected = 0, calib_p = 1, brier_skill = 0, event_log = 0, p_event = 1; };
 struct Tally {
     std::vector<double> diff; int rounds = 0, hits4 = 0, line3 = 0, nights = 0;
     std::vector<double> f4; std::vector<char> y4;  // per round: the model's own chance of 4+ for its 15, chosen before the night, and whether 4+ came
+    // the tests, computed once (20,000 sign flips of every round each): the console and the JSON both report them
+    mutable bool tested = false, calibrated = false; mutable double p_better = 1; mutable Calib calib;
 };
 // How good the stated conditional chances P(4+ | the model's forecast) were, round by round, against the exact chance p4
 // any 15 have. calib_p: two-sided, of the real count of 4+ rounds under the model's own chances (Poisson-binomial, exact);
 // a low p means the stated chances were wrong, whatever they were. Brier skill and the event log score: above 0 when the
 // stated chances beat p4's on the rounds that came, p_event from flipping the signs of the per-round differences.
-struct Calib { double forecast4 = 0, expected = 0, calib_p = 1, brier_skill = 0, event_log = 0, p_event = 1; };
+static Calib calibrate_(const Tally& T, double p4, uint64_t seed);
 static Calib calibrate(const Tally& T, double p4, uint64_t seed) {
+    if (!T.calibrated) { T.calib = calibrate_(T, p4, seed); T.calibrated = true; }
+    return T.calib;
+}
+static double p_better(const Tally& T, int m) {
+    if (!T.tested) { T.p_better = m ? sign_flip_p(T.diff, 20000, 4242 + m) : 1.0; T.tested = true; }
+    return T.p_better;
+}
+static Calib calibrate_(const Tally& T, double p4, uint64_t seed) {
     Calib c; const int n = int(T.f4.size()); if (!n) return c;
     std::vector<double> pb(n + 1, 0.0), d(n); pb[0] = 1;  // the distribution of the count of 4+ rounds under the stated chances
     double bs = 0, b0 = 0;
@@ -286,10 +297,15 @@ static Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         if (scored) {
             if (out.first_night.empty()) out.first_night = R[t0].date;
             out.last_night = R[t0].date; out.nights++; out.rounds += t1 - t0;
+            // every model's 15: its simulated draws (each sample already spread over the cores), then the hill climbs,
+            // one model per core at once (each climb is serial; the result is the same as one after another)
+            Mask sets[MODELS];
+            { Rng r{stream(ns, 9)}; sets[0] = 0; while (std::popcount(sets[0]) < SET) sets[0] |= Mask(1) << r.below(POOL); }  // chance: any 15
+            std::vector<std::vector<Mask>> sims(MODELS);
+            for (int m = 1; m < MODELS; m++) sims[m] = M.sample(wm[m], C.samples, stream(ns, 10 + m), be);
+            be.parallel(MODELS - 1, [&](int a, int b) { for (int m = a + 1; m < b + 1; m++) sets[m] = best_fifteen(sims[m], top_set(marginal(wm[m]), SET)); });
             for (int m = 0; m < MODELS; m++) {
-                Mask set;
-                if (m == 0) { Rng r{stream(ns, 9)}; set = 0; while (std::popcount(set) < SET) set |= Mask(1) << r.below(POOL); }  // chance: any 15
-                else set = best_fifteen(M.sample(wm[m], C.samples, stream(ns, 10 + m), be), top_set(marginal(wm[m]), SET));
+                const Mask set = sets[m];
                 // the model's own chance of 4+ for its 15, on draws the choice never saw (fair: any 15, exactly)
                 const double f4 = m == 0 ? fair_p4() : M.chance4(wm[m], set, C.samples, stream(ns, 20 + m), be);
                 Tally& T = out.t[m]; T.nights++;
@@ -395,7 +411,7 @@ static void write_outcome(FILE* f, const Outcome& o, double p4, double p3, const
         std::fprintf(f, "%s \"%s\": {\"log_lik_ratio\": %.4f, \"per_round\": %.6f, \"p_better\": %.4f, \"rounds\": %d, \"hits4\": %d, \"rate4\": %.5f, \"p4\": %.4f, \"forecast4\": %.5f,"
                         " \"expected4\": %.3f, \"calib_p\": %.4f, \"brier_skill\": %.6f, \"event_log_score\": %.4f, \"p_event\": %.4f,"
                         " \"line3\": %d, \"rate3\": %.5f, \"p3\": %.4f}%s\n",
-                     ind, MODEL_NAMES[m], sum, T.diff.empty() ? 0 : sum / T.diff.size(), m ? sign_flip_p(T.diff, 20000, 4242 + m) : 1.0, T.rounds, T.hits4, double(T.hits4) / T.rounds,
+                     ind, MODEL_NAMES[m], sum, T.diff.empty() ? 0 : sum / T.diff.size(), p_better(T, m), T.rounds, T.hits4, double(T.hits4) / T.rounds,
                      binom_sf(T.rounds, T.hits4, p4), c.forecast4, c.expected, c.calib_p, c.brier_skill, c.event_log, m ? c.p_event : 1.0,
                      T.line3, double(T.line3) / T.rounds, binom_sf(T.rounds, T.line3, p3), m + 1 < MODELS ? "," : "");
     }
@@ -414,7 +430,7 @@ static void print_outcome(const char* label, const Outcome& o, double p4, double
     for (int m = 0; m < MODELS; m++) {
         const Tally& T = o.t[m]; double sum = 0; for (double d : T.diff) sum += d;
         const Calib c = calibrate(T, p4, 5252 + m);
-        std::printf("  %-20s %+10.3f %8.4f %7.2f%% %8.2f%% %8.4f %8.2f%% %8.4f %8.3f%% %8.4f %+9.3f\n", MODEL_NAMES[m], sum, m ? sign_flip_p(T.diff, 20000, 4242 + m) : 1.0,
+        std::printf("  %-20s %+10.3f %8.4f %7.2f%% %8.2f%% %8.4f %8.2f%% %8.4f %8.3f%% %8.4f %+9.3f\n", MODEL_NAMES[m], sum, p_better(T, m),
                     100.0 * T.hits4 / T.rounds, 100 * p4, binom_sf(T.rounds, T.hits4, p4), 100.0 * T.line3 / T.rounds, binom_sf(T.rounds, T.line3, p3), 100 * c.forecast4, c.calib_p, c.event_log);
     }
 }
