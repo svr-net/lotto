@@ -1,19 +1,19 @@
-UK Lotto: "3 if 4" wheel for 2026-12-02 on 6 12 20 32 34 37 41 48 51 52 53 54 57 58 59
+UK Lotto: "3 if 4" wheel for 2026-12-05 on 2 6 7 9 18 24 30 31 35 40 45 53 55 57 58
 15 lines, £30 a draw (£2 a line).
 Guarantee: whenever 4 of the six drawn numbers are among these 15, at least one line matches 3.
 
-Line  1:   6  12  41  53  57  59
-Line  2:   6  20  34  52  53  54
-Line  3:  32  51  52  53  58  59
-Line  4:  12  20  32  34  41  51
-Line  5:  20  37  51  54  57  59
-Line  6:   6  34  37  41  51  58
-Line  7:  37  41  48  51  52  57
-Line  8:  12  20  37  48  53  58
-Line  9:  32  37  41  48  53  54
-Line 10:  32  34  48  53  57  59
-Line 11:  12  34  52  54  57  58
-Line 12:   6  12  48  51  54  59
-Line 13:   6  12  32  37  52  59
-Line 14:   6  20  32  48  57  58
-Line 15:  20  41  52  54  58  59
+Line  1:   2   6  30  45  55  58
+Line  2:   2   7  18  40  45  53
+Line  3:   9  35  40  45  57  58
+Line  4:   6   7   9  18  30  35
+Line  5:   7  24  35  53  55  58
+Line  6:   2  18  24  30  35  57
+Line  7:  24  30  31  35  40  55
+Line  8:   6   7  24  31  45  57
+Line  9:   9  24  30  31  45  53
+Line 10:   9  18  31  45  55  58
+Line 11:   6  18  40  53  55  57
+Line 12:   2   6  31  35  53  58
+Line 13:   2   6   9  24  40  58
+Line 14:   2   7   9  31  55  57
+Line 15:   7  30  40  53  57  58
