@@ -60,6 +60,7 @@ server.listen(0, "127.0.0.1", async () => {
     check(table === 6, `the simulator's table has ${table} rows, not 6 (${await p.textContent("#sim-status")})`);
 
     await p.click('#tabs a[href="#conditional"]');
+    await p.locator("#cond-section").waitFor({ state: "visible", timeout: 10000 }).catch(() => {});  // the tab switches on hashchange
     const C = await p.evaluate(() => {
       const rows = (s) => document.querySelectorAll(s + " tbody tr").length, pick = $("#cond-pick"), first = $("#cond-cells tbody").textContent;
       pick.value = [...pick.options].find((o) => o.value !== pick.value).value; pick.dispatchEvent(new Event("change"));

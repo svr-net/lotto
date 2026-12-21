@@ -1,5 +1,5 @@
 // Conditional probability: P(a number is drawn | an event before the night), learned from every real round and shrunk
-// by empirical Bayes. A part of the mixture, an input of the neural networks, and the report's Conditional tab.
+// towards 6/59 as far as the draws ask. A part of the mixture, an input of the networks, and the report's Conditional tab.
 //
 // Every rule splits the 59 numbers into cells by an event. Every event is read as it stood before the night, the same
 // for learning as for forecasting (a night's second round is forecast before its first is drawn):
@@ -19,11 +19,13 @@
 //   weekday          the number on the night's day of the week (known in advance)
 //   machine, ball set, machine x set   the number on the machine, the ball set, the pairing that runs the round
 //   machine last, set last   drawn the last time the round's machine (ball set) ran
-// Each cell counts the numbers in it before a round (n) and how many of them were drawn (k). Its conditional chance is
-// (k + a P) / (n + a), P = 6/59, with a the strength of a Beta prior set per rule by empirical Bayes: the excess of the
-// cells' spread over binomial noise (DerSimonian-Laird) is the between-cell variance tau^2, and a = P(1 - P) / tau^2 - 1;
-// no excess means no conditioning at all (a lift of 1 everywhere). The machine, ball set and pairing of a coming night
-// are not known before it: those rules' lifts are averaged over the schedule forecast (reverse.hpp's ContextModel).
+// Each cell counts the numbers in it before a round (n) and how many of them were drawn (k). Given a Beta prior of
+// strength a around P = 6/59, its conditional chance is (k + a P) / (n + a). The strength is not estimated but averaged
+// over: every a of A_GRID, and no conditioning at all (every cell at P) as likely a priori as all of them together,
+// each weighted by how well it explains the rule's cells (Beta-binomial against binomial, exact). Cells that vary only
+// as chance makes them leave the rule near 6/59; a point estimate of the spread (DerSimonian-Laird) conditioned on chance
+// about one rule-night in three and lost about nine times as much on fair draws. The machine, ball set and pairing of a
+// coming night are not known before it: those rules' lifts are averaged over the schedule forecast (reverse.hpp).
 //
 // Each rule is an expert whose ball probabilities are proportional to its lift. "combined" weighs every rule's log-lift
 // by an exponent learned from the real orders: a Gaussian over the exponents, one Laplace step on every order (the
@@ -45,7 +47,6 @@ inline const char* COND_NAMES[CEXPERTS] = {"number", "repeat", "lag 2", "lag 3",
                                            "decade count", "odd count", "low count", "bonus", "follower", "weekday", "machine", "ball set",
                                            "machine x set", "machine last", "set last", "combined"};
 constexpr int COND_WINDOW = 20, LONG_WINDOW = 100;
-constexpr double NO_CONDITIONING = 1e12;  // the prior strength of a rule whose cells vary no more than chance gives
 // What a rule's cell depends on beyond the draws before the night: nothing, the weekday, or the round's machine, ball
 // set or pairing. The driver passes each as a chance per group (the weekday is known; the rest are forecast).
 enum CondContext { X_NONE, X_DAY, X_MACHINE, X_SET, X_PAIRING, XCONTEXTS };
@@ -66,19 +67,41 @@ inline std::string round_group(int x, const Round& r) {  // a real round's group
 constexpr Mask ODD = [] { Mask m = 0; for (int i = 0; i < POOL; i += 2) m |= Mask(1) << i; return m; }();  // the numbers 1, 3, 5, ...
 constexpr Mask LOW = (Mask(1) << 29) - 1;                                                             // 1-29
 
-// Empirical Bayes prior strength for one rule's cells, each (n, k), around the rate p
-using Cells = std::map<std::string, std::array<double, 2>>;  // cell -> (numbers in it, numbers drawn)
-inline double eb_strength(const Cells& cells, double p) {
-    double N = 0, N2 = 0, Q = 0; int c = 0;
-    for (auto& [key, nk] : cells) {
-        const double n = nk[0], k = nk[1]; if (n <= 0) continue;
-        N += n; N2 += n * n; Q += (k - n * p) * (k - n * p) / (n * p * (1 - p)); c++;
+// The strengths a rule's Beta prior around P may have (in numbers counted), log-uniform a priori; "no conditioning"
+// (every cell at P) is as likely a priori as all of them together. A cell's log Bayes factor at strength a is the
+// log of its Beta-binomial likelihood over its binomial one at P.
+constexpr double A_GRID[] = {10, 31.6, 100, 316, 1000, 3160, 1e4, 3.16e4, 1e5, 3.16e5, 1e6};
+constexpr int NA = int(std::size(A_GRID));
+inline double lbeta(double x, double y) { return std::lgamma(x) + std::lgamma(y) - std::lgamma(x + y); }
+struct Cell {
+    double n = 0, k = 0;  // numbers in it before a round, numbers drawn
+    double lbf[NA] = {};  // its log Bayes factor at each strength, as of its last refresh
+    bool dirty = false;
+    void refresh(double p, double* total) {  // keeps a rule's total log Bayes factor per strength in step
+        const double null = k * std::log(p) + (n - k) * std::log(1 - p);
+        for (int j = 0; j < NA; j++) {
+            const double a = A_GRID[j], l = lbeta(k + a * p, n - k + a * (1 - p)) - lbeta(a * p, a * (1 - p)) - null;
+            total[j] += l - lbf[j]; lbf[j] = l;
+        }
+        dirty = false;
     }
-    if (c < 2) return NO_CONDITIONING;
-    const double denom = N - N2 / N, tau2 = denom > 0 ? (Q - (c - 1)) * p * (1 - p) / denom : 0;
-    // at least one observation's worth: a noisy early estimate of tau^2 must not leave a cell's rate unanchored
-    return tau2 > 1e-12 ? std::max(1.0, p * (1 - p) / tau2 - 1) : NO_CONDITIONING;
-}
+};
+using Cells = std::map<std::string, Cell>;
+// A rule's posterior over its strength: the chance of no conditioning, and of each strength
+struct Strength {
+    double none, w[NA];
+    explicit Strength(const double* lbf) {
+        double mx = 0, z; for (int j = 0; j < NA; j++) mx = std::max(mx, lbf[j] - std::log(double(NA)));
+        z = none = std::exp(-mx);
+        for (int j = 0; j < NA; j++) z += w[j] = std::exp(lbf[j] - std::log(double(NA)) - mx);
+        none /= z; for (double& x : w) x /= z;
+    }
+    double differ() const { return 1 - none; }  // the chance its cells differ at all
+    double typical() const {  // its strength, if they do (geometric mean)
+        double s = 0, l = 0; for (int j = 0; j < NA; j++) { s += w[j]; l += w[j] * std::log(A_GRID[j]); }
+        return s > 0 ? std::exp(l / s) : A_GRID[NA - 1];
+    }
+};
 // In-place Cholesky factor (lower) of an n x n symmetric positive definite matrix, and solving L L' x = b with it
 inline void cholesky(double* A, int n) {
     for (int j = 0; j < n; j++) {
@@ -140,6 +163,7 @@ struct Combination {
 struct Conditional {
     static constexpr double P = double(PICK) / POOL;
     Cells cells[CRULES];
+    double lbf[CRULES][NA] = {};  // each rule's log Bayes factor per strength: the sum of its cells'
     std::vector<Mask> hist;  // every round before the night
     int last[POOL], bonus = -1, recent[POOL] = {}, longc[POOL] = {};
     std::map<std::string, Mask> on_machine, on_set;  // the last draw on each machine, each ball set
@@ -177,19 +201,22 @@ struct Conditional {
             case C_MACHINE_LAST: case C_SET_LAST: { auto& m = r == C_MACHINE_LAST ? on_machine : on_set; auto it = m.find(g); return yn(it != m.end() && (it->second & me)); }
         }
     }
-    double strength(int r) const { return eb_strength(cells[r], P); }
-    // A cell's posterior lift over P, and (logvar) how uncertain its log rate still is: the squared coefficient of
-    // variation of its Beta posterior, Var(rate) / mean^2 (the delta method), finite even for a rate near 0
-    double lift(int r, const std::string& key, double a, double* logvar) const {
-        if (a >= NO_CONDITIONING) { *logvar = 0; return 1.0; }  // exactly: no conditioning at all
+    Strength strength(int r) const { return Strength(lbf[r]); }
+    // A cell's posterior lift over P, averaged over the rule's strengths (no conditioning: P), and (logvar) how uncertain
+    // its log rate still is: Var(rate) / mean^2 (the delta method), finite even for a rate near 0
+    double lift(int r, const std::string& key, const Strength& S, double* logvar) const {
         auto it = cells[r].find(key);
-        const double n = it == cells[r].end() ? 0 : it->second[0], k = it == cells[r].end() ? 0 : it->second[1];
-        const double m = (k + a * P) / (n + a);
-        *logvar = (1 - m) / (m * (n + a + 1));
+        const double n = it == cells[r].end() ? 0 : it->second.n, k = it == cells[r].end() ? 0 : it->second.k;
+        double m = S.none * P, m2 = S.none * P * P;
+        for (int j = 0; j < NA; j++) {
+            const double a = A_GRID[j], mj = (k + a * P) / (n + a);
+            m += S.w[j] * mj; m2 += S.w[j] * (mj * mj + mj * (1 - mj) / (n + a + 1));
+        }
+        *logvar = std::max(0.0, m2 - m * m) / (m * m);
         return m / P;
     }
     // Number i's log-lift under rule r (ll) and its variance (lv); a context rule's lift averaged over its groups' chances
-    void rule_lift(int r, int i, const Dist& ctx, double a, double& ll, double& lv) const {
+    void rule_lift(int r, int i, const Dist& ctx, const Strength& a, double& ll, double& lv) const {
         auto at = [&](const std::string& g, double& v) {
             double l = 0; v = 0; each_cell(r, i, g, [&](const std::string& key) { double x; l += std::log(lift(r, key, a, &x)); v += x; });
             return l;
@@ -209,12 +236,16 @@ struct Conditional {
         for (int r = 0; r < CRULES; r++) sd[r] = std::sqrt(std::max(0.0, sd[r] - mean[r] * mean[r]));
         return sc;
     }
-    // Every expert's ball probabilities (q: CEXPERTS x POOL), every number's combined log-lift (feat: POOL), each rule's
-    // prior strength (a: CRULES) and each expert's posterior variance of every number's log-lift (lv: CEXPERTS x POOL)
-    // before the night. ctx: the chance of each group per context. Keeps the night's log-lifts for learning the combination.
-    void forecast(const Dist* ctx, std::vector<double>& q, double* feat, double* a, std::vector<double>& lv) {
+    // Every expert's ball probabilities (q: CEXPERTS x POOL), every number's combined log-lift (feat: POOL), the chance
+    // each rule's cells differ (differ: CRULES) and each expert's posterior variance of every number's log-lift
+    // (lv: CEXPERTS x POOL) before the night. ctx: the chance of each group per context. Keeps the night's log-lifts for
+    // learning the combination.
+    void forecast(const Dist* ctx, std::vector<double>& q, double* feat, double* differ, std::vector<double>& lv) {
         double V[CRULES][POOL], S[CRULES * CRULES], w[NCOMB];
-        for (int r = 0; r < CRULES; r++) { a[r] = strength(r); for (int i = 0; i < POOL; i++) rule_lift(r, i, ctx[cond_context(r)], a[r], xl[r][i], V[r][i]); }
+        for (int r = 0; r < CRULES; r++) {
+            const Strength s = strength(r); differ[r] = s.differ();
+            for (int i = 0; i < POOL; i++) rule_lift(r, i, ctx[cond_context(r)], s, xl[r][i], V[r][i]);
+        }
         q.assign(size_t(CEXPERTS) * POOL, 0.0); lv.assign(size_t(CEXPERTS) * POOL, 0.0);
         for (int r = 0; r < CRULES; r++) { softmax(xl[r], &q[size_t(r) * POOL]); std::copy_n(V[r], POOL, &lv[size_t(r) * POOL]); }
         comb_weights(w);
@@ -239,13 +270,18 @@ struct Conditional {
         int act[CRULES], n = 0;  // the rules that lift anything tonight
         for (int r = 0; r < CRULES; r++) if (std::any_of(xl[r], xl[r] + POOL, [](double x) { return x != 0; })) act[n++] = r;
         if (n) for (int t = t0; t < t1; t++) for (auto& c : comb) c.learn(xl, act, n, R[t].order);
+        std::vector<Cell*> touched[CRULES];
         for (int t = t0; t < t1; t++) {
             std::string g[XCONTEXTS]; for (int x = 0; x < XCONTEXTS; x++) g[x] = round_group(x, R[t]);
             for (int r = 0; r < CRULES; r++) for (int i = 0; i < POOL; i++) {
                 const double d = R[t].draw >> i & 1;
-                each_cell(r, i, g[cond_context(r)], [&](const std::string& key) { auto& c = cells[r][key]; c[0] += 1; c[1] += d; });
+                each_cell(r, i, g[cond_context(r)], [&](const std::string& key) {
+                    Cell& c = cells[r][key]; c.n += 1; c.k += d;
+                    if (!c.dirty) { c.dirty = true; touched[r].push_back(&c); }
+                });
             }
         }
+        for (int r = 0; r < CRULES; r++) for (Cell* c : touched[r]) c->refresh(P, lbf[r]);  // only the cells the night changed
         for (int t = t0; t < t1; t++) {
             const int T = int(hist.size());
             if (T >= COND_WINDOW) for (Mask m = hist[T - COND_WINDOW]; m; m &= m - 1) recent[std::countr_zero(m)]--;
@@ -263,9 +299,9 @@ struct Conditional {
     void write_cells(FILE* f, int r) const {
         struct Row { std::string key; double n, k, p; };
         std::vector<Row> rows; double chi = 0;
-        for (auto& [key, nk] : cells[r]) if (nk[0] > 0) {
-            rows.push_back({key, nk[0], nk[1], binom_two_sided(int(nk[0]), int(nk[1]), P)});
-            chi += (nk[1] - nk[0] * P) * (nk[1] - nk[0] * P) / (nk[0] * P * (1 - P));
+        for (auto& [key, c] : cells[r]) if (c.n > 0) {
+            rows.push_back({key, c.n, c.k, binom_two_sided(int(c.n), int(c.k), P)});
+            chi += (c.k - c.n * P) * (c.k - c.n * P) / (c.n * P * (1 - P));
         }
         std::vector<double> ps; for (auto& x : rows) ps.push_back(x.p);
         const auto q = bh_q(ps); int sig = 0; for (double x : q) sig += x < 0.05;
