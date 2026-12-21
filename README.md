@@ -1,26 +1,30 @@
 # lotto
 
-One 15-number wheel for the UK Lotto (6 from 59), chosen by radix digits, a reverse-engineered machine and a neural
-network over a particle filter, learned from every real draw and scored walk-forward against chance. The report is published at
-https://svr-net.github.io/lotto/.
+One 15-number wheel for the UK Lotto (6 from 59), chosen by a particle filter, neural networks, radix digits, a
+reverse-engineered machine and conditional probability, learned from every real draw and scored walk-forward against
+chance. The report is published at https://svr-net.github.io/lotto/.
+
+Everything is C++: the pipeline, the fetcher, the run's check, the report and the tests.
 
 ## What's here
 
-- `data/uk_lotto_full.csv`: every draw since 1994, with the order the balls came out (`scripts/fetch_merseyworld.py`
-  updates it). When merseyworld is unreachable, `scripts/fetch_lottery_co_uk.py` appends the missing nights from
-  lottery.co.uk instead (from draw 3227 on). The two sources agree on every set drawn but not always on the order the
-  balls came out: over the 16 nights to 21 Nov 2026 they differ in 18 of 32 rounds, nearly every second round, and on
-  the machine and ball set on 3 nights. `--check` compares the CSV's last night with lottery.co.uk.
-- `sim/`: everything is computed in C++, built on Alpine by `sim/Dockerfile`.
-  - `assimilate.cpp`: the driver. Before every real draw night of the 59-ball era it makes six forecasts from the
-    draws before it, and every round that night resets them:
+- `data/uk_lotto_full.csv`: every draw since 1994, with the order the balls came out, from lottery.merseyworld.com
+  (`fetch --merseyworld` rewrites it; the site now answers automated requests with a challenge, so `--html` reads a
+  saved copy of its page). `fetch` appends the missing nights from lottery.co.uk (from draw 3227 on). The two sources
+  agree on every set drawn but not always on the order the balls came out: over the 16 nights to 21 Nov 2026 they
+  differ in 18 of 32 rounds, nearly every second round, and on the machine and ball set on 3 nights.
+  `fetch --check` compares the CSV's last night with lottery.co.uk.
+- `sim/`: the C++, built on Alpine by `sim/Dockerfile`.
+  - `assimilate.cpp`: the driver, over `pipeline.hpp`. Before every real draw night of the 59-ball era it makes six
+    forecasts from the draws before it, and every round that night resets them:
     - a Rao-Blackwellised particle filter (`assimilate.hpp`): the machine as a hidden state, its bias scale and drift
       learned, updated on the exact probability of each draw's order;
     - a family of 18 small neural networks (`nn.hpp`, MLP + Adam; two widths, three learning rates, three penalties)
       whose output is a distribution over machines (a mean nudge to the filter's forecast and a spread, per number)
-      from its uncertainty, gaps, recent and first-ball counts, the radix digits and the machine forecast; their
-      probabilities and training are adaptive nested Monte Carlo (machines sampled from the distribution, more of
-      them until the estimate's error is below tolerance, each machine's draw exact), weighted by their real predictions;
+      from its uncertainty, gaps, recent and first-ball counts, the radix digits, the machine forecast and the
+      conditional log-lift; their probabilities and training are adaptive nested Monte Carlo (machines sampled from
+      the distribution, more of them until the estimate's error is below tolerance, each machine's draw exact),
+      weighted by their real predictions;
     - 80 radix strategies (`radix.hpp`): every number's digits in the first ten prime bases, hot, cold, overdue and
       early-ball rules, weighted by their real predictions;
     - the reverse-engineered machine (`reverse.hpp`): physical hypotheses (a bias per machine, per ball set, per
@@ -37,45 +41,62 @@ https://svr-net.github.io/lotto/.
     six are among the 15). Each forecast also states its own chance of 4+ for its 15, given what it knew before the
     night (Rao-Blackwellised: the first three balls simulated, the last three summed over exactly, about six times
     less noise than counting simulated draws); round by round these stated chances are checked for calibration
-    (exact Poisson-binomial) and scored against the exact chance any 15 have (Brier and log score). The same pipeline runs on simulated machines with a planted bias, to show what it finds
-    when there is something to find (on every machine, or on one machine only). Every hypothesis, ball position
-    included, is also tested on its own against 100 fair histories with the real machines and ball sets.
-    Nothing is tuned by hand.
-  - `conditional.hpp`: conditional probability, the sixth forecast: P(a number is drawn | a condition) for repeats,
-    gaps, recent counts, neighbours, final digits, the machine and the ball set, learned on every real draw, each rule
-    shrunk by empirical Bayes (no conditioning unless its cells vary more than chance gives), every rule and their
-    product weighted by their real predictions; the combined lift is also a network input.
+    (exact Poisson-binomial) and scored against the exact chance any 15 have (Brier and log score). The same pipeline
+    runs on simulated machines with a planted bias, to show what it finds when there is something to find (on every
+    machine, or on one machine only). Every hypothesis, ball position included, is also tested on its own against 100
+    fair histories with the real machines and ball sets. Nothing is tuned by hand.
+    The driver then writes the report (`results/report_template.html` -> `results/report.html`), checks the run
+    (readable, finite, a wheel of 15 for the next night, carried by the report) and, with `--since`, writes the
+    night's summary.
+  - `conditional.hpp`: conditional probability, the sixth forecast: P(a number is drawn | an event before the night),
+    20 rules: the number itself; drawn 1, 2 or 3 rounds back; the gap since last drawn; counts in the last 20 and 100
+    rounds; a neighbour, the same final digit or others of its decade in the last round; odd and low, by the last
+    round's balance; the last bonus ball; every pair (i given j in the last round); the weekday; the machine, the ball
+    set and the pairing that run the round, and what each drew the last time it ran. Every event is read as it stood
+    before the night, for learning and forecasting alike. Each rule is shrunk by empirical Bayes (DerSimonian-Laird:
+    no conditioning unless its cells vary more than chance gives) and is a forecast of its own; "combined" weighs every
+    rule's log-lift by an exponent learned from the real orders (a Gaussian over the exponents, a Laplace step on every
+    draw, from a prior of 0, at the scale the draws' evidence chooses), so rules are combined only as far as the draws
+    support them. On fair simulated draws multiplying every lift (naive Bayes) loses about 80 nats; this, about one.
+    The rules are weighted by their real predictions, the combined log-lift is a network input, and every rule's
+    cells, with exact tests adjusted for multiple comparisons, are the report's "Conditional" tab, beside the pair,
+    ball-position and same-night families.
+  - `fetch.cpp`, `sources.hpp`: the fetcher and the two sources' readers (curl and string search).
+  - `tests.cpp`: the tests: the pipeline on small budgets, a planted bias found and a fair machine left alone, a
+    planted machine bias reverse-engineered, planted followers found by the conditional rules, one core against the
+    lock-free threads, the wheel, the report and the run's check, the sources' readers, the dates and the exact tests.
   - `kernel.hpp`, `threads.hpp`, `models.hpp`, `data.hpp`: the fused Monte Carlo kernel (C++ and WGSL), the lock-free
-    multi-core backend, the wheel and exact probabilities, the data reader.
+    multi-core backend, the wheel and exact probabilities, the data reader and the draw calendar.
   - `web.cpp`: a thin WebAssembly wrapper the report calls to simulate the wheel on the viewer's device, on the CPU or
     on WebGPU; both give the same histograms.
 - `results/assimilation.json`: the results, including the wheel's round-by-round record over the last six months
-  (the report's "Last 6 months" tab); `results/exports/`: `wheel_app.txt` and `wheel.csv` (the wheel's lines)
-  and `lotto_sim.wasm`.
-- `scripts/conditional.py` -> `results/conditional.json`: conditional probability analysis (the report's "Conditional"
-  tab). P(a number is drawn | a condition) for repeats, gaps, recent counts, neighbours, final digits, pairs, machines,
-  ball sets and ball positions, with exact tests adjusted for multiple comparisons. Each rule is also used
-  walk-forward to predict the next round, its conditional probabilities shrunk by empirical Bayes.
-- `scripts/build_report.py` puts the results into `results/report_template.html` -> `results/report.html`.
-- `tests/`: `python -m pytest` (runs the C++ binaries).
+  (the report's "Last 6 months" tab) and the conditional rules' tables; `results/report.html`, the report;
+  `results/exports/`: `wheel_app.txt` and `wheel.csv` (the wheel's lines) and `lotto_sim.wasm`.
+- `tests/web_sim_check.js`: the report in headless Chromium (Playwright), served as Pages serves it: no page errors,
+  the simulator's WebAssembly and WebGPU give the same histograms, the Conditional tab shows every rule.
 
 ## Running
 
 ```sh
-docker build --network=host --target native --output type=local,dest=sim/bin sim       # sim/bin/assimilate (static)
+docker build --network=host --target native --output type=local,dest=sim/bin sim       # sim/bin/assimilate, fetch, tests (static)
 docker build --network=host --target web --output type=local,dest=results/exports sim  # lotto_sim.wasm
-python -I scripts/fetch_merseyworld.py
-./sim/bin/assimilate                    # results/assimilation.json and the wheel's exports, ~5 min
-python scripts/build_report.py
+./sim/bin/fetch                         # append the new nights to data/uk_lotto_full.csv
+./sim/bin/assimilate                    # results/assimilation.json, the exports and results/report.html, then the check
+./sim/bin/tests                         # the tests (names as arguments run only those)
+node tests/web_sim_check.js             # the report in a browser
 ```
+
+Or with g++ alone: `g++ -std=c++20 -O3 -march=x86-64-v2 -Wall -Wextra -Werror -pthread -o sim/bin/assimilate
+sim/assimilate.cpp`, and the same for `fetch` and `tests`. `./sim/bin/assimilate --only-report 1` rebuilds the
+report from the results as they are.
 
 Merging to `main` publishes the report to GitHub Pages (`.github/workflows/pages.yml`).
 
 After every draw night it runs by itself (`.github/workflows/next-draw.yml`, Wednesday and Saturday at 22:41 UTC, and
-again the next morning at 07:13 UTC). It fetches the new draws from lottery.co.uk, rebuilds and reruns the whole
-pipeline, and checks the run with `scripts/next_draw_check.py` and the tests. It then commits the data and results to
-`main` and republishes the report. Each run's page in the Actions tab summarises the night: the new draws, how the
-wheel did on them and the next wheel. A failed run commits nothing, and GitHub emails the failure. To run it by hand,
-use "Run workflow" in the Actions tab; tick "force" to rerun without new draws.
+again the next morning at 07:13 UTC). It builds the C++, fetches the new draws from lottery.co.uk, reruns the whole
+pipeline, which checks itself, and runs the tests. It then commits the data and results to `main` and republishes
+the report. Each run's page in the Actions tab summarises the night: the new draws, how the wheel did on them and the
+next wheel. A failed run commits nothing, and GitHub emails the failure. To run it by hand, use "Run workflow" in the
+Actions tab; tick "force" to rerun without new draws.
 
 Every line of six numbers has the same chance of winning. Nothing here changes that.

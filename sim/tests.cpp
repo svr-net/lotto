@@ -1,0 +1,197 @@
+// The tests: the whole pipeline on small budgets (pipeline.hpp), the conditional part on planted events, the readers of
+// the sources, the dates and the exact tests. Prints each test and exits 1 if any check fails.
+//
+//   tests [--csv data/uk_lotto_full.csv] [--results results] [names of the tests to run only those]
+//
+// --results: the folder holding report_template.html. The page's simulator is tested in a browser by tests/web_sim_check.js.
+#include <filesystem>
+
+#include "pipeline.hpp"
+#include "sources.hpp"
+
+static int failed = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("    FAILED line %d: %s\n", __LINE__, #c); failed++; } } while (0)
+
+static Config small(const std::string& start = "2017-01-01") { Config C; C.particles = 256; C.samples = 512; C.start = start; return C; }
+template <class F> static std::string text_of(F&& write) {  // what a writer prints, as a string
+    char* buf = nullptr; size_t n = 0; FILE* f = open_memstream(&buf, &n); write(f); std::fclose(f);
+    std::string s(buf, n); std::free(buf); return s;
+}
+static double total(const std::vector<double>& v) { double s = 0; for (double x : v) s += x; return s; }
+static double sum_of(const double* w, int n) { double s = 0; for (int i = 0; i < n; i++) s += w[i]; return s; }
+
+static void lock_free_threads_match_one_core(const std::vector<Round>& R, const std::string&) {
+    const Config C = small("2026-01-01"); CpuBackend cpu; ThreadsBackend threads;
+    std::string out[2]; Backend* bes[2] = {&cpu, &threads};
+    for (int b = 0; b < 2; b++) {
+        const Outcome o = run(R, C, *bes[b], true); const ReverseResult rev = reverse_test(R, 8, stream(C.seed, 9000), *bes[b]);
+        out[b] = text_of([&](FILE* f) { write_results(f, C, "either", R, &o, rev, {}); });
+    }
+    CHECK(out[0] == out[1]);
+}
+
+static void finds_a_planted_bias_and_not_a_fair_one(const std::vector<Round>& R, const std::string&) {
+    const Config C = small(); ThreadsBackend be; const double p4 = fair_p4();
+    const Val fair = validate(R, C, be, 0, false, 0), biased = validate(R, C, be, 1, false, 1);
+    auto llr = [](const Tally& T) { return total(T.diff); };
+    const Outcome &F = fair.o, &B = biased.o; const Tally& mix = B.t[MODELS - 1];
+    CHECK(llr(F.t[MODELS - 1]) < 3 && F.tau_q[1] < 0.05);
+    CHECK(llr(mix) > 50 && p_better(mix, 4242 + MODELS - 1) < 0.01 && binom_sf(mix.rounds, mix.hits4, p4) < 0.01);
+    CHECK(B.tau_q[1] > 0.08 && B.alpha[0] < 0.01);
+    CHECK(std::abs(p4 - 0.031702) < 1e-5 && std::abs(fair_p_line3() - 0.1143) < 1e-3);
+    // the stated chance of 4+: exact for fair, calibrated on the fair history, and higher where there is a bias to know
+    const Calib ff = calibrate(F.t[0], p4, 5252);
+    CHECK(std::abs(ff.forecast4 - p4) < 1e-5 && ff.calib_p > 0.001);
+    for (int m = 0; m < MODELS; m++) { const Calib c = calibrate(F.t[m], p4, 5252 + m); CHECK(c.calib_p >= 0 && c.calib_p <= 1 && std::abs(c.expected - c.forecast4 * F.t[m].rounds) < 0.01); }
+    const Calib cm = calibrate(mix, p4, 5252 + MODELS - 1);
+    CHECK(cm.forecast4 > 1.5 * p4 && cm.event_log > 0 && cm.calib_p > 0.001);
+    // conditional probability finds the planted numbers too (its "number" rule), and on the fair history loses little
+    CHECK(llr(B.t[PARTS - 1]) > 10 && llr(B.ct[C_NUMBER]) > 10 && B.cond.strength(C_NUMBER) < NO_CONDITIONING);
+    CHECK(llr(F.t[PARTS - 1]) > -3 && llr(F.ct[CRULES]) > -3);
+}
+
+static void one_fifteen_number_wheel(const std::vector<Round>& R, const std::string& results) {
+    const Config C = small("2026-06-01"); ThreadsBackend be;
+    const Outcome o = run(R, C, be, true);
+    const auto dir = std::filesystem::temp_directory_path() / ("lotto_tests_" + std::to_string(getpid()));
+    std::filesystem::create_directories(dir);
+    const std::string d = dir.string(), out = d + "/assimilation.json", report = d + "/report.html";
+    std::filesystem::copy_file(results + "/report_template.html", d + "/report_template.html", std::filesystem::copy_options::overwrite_existing);
+    write_exports(d, o);
+    FILE* f = std::fopen(out.c_str(), "w"); write_results(f, C, be.name(), R, &o, ReverseResult{}, {}); std::fclose(f);
+    CHECK(write_report(out, report));
+    const auto bad = check_run(R, o, out, d, report);  // the check before publishing finds nothing wrong
+    for (auto& b : bad) std::printf("    %s\n", b.c_str());
+    CHECK(bad.empty());
+    const std::string summary = text_of([&](FILE* s) { write_summary(s, R, o, R.back().draw_no - 1); });
+    CHECK(summary.find(o.next_night) != std::string::npos && summary.find("| " + std::to_string(R.back().draw_no) + " |") != std::string::npos);
+    const Wheel w = wheel_of(o.next15);
+    CHECK(std::popcount(o.next15) == 15 && w.lines.size() == 15 && std::abs(total({o.next_q.begin(), o.next_q.end()}) - 1) < 1e-4);
+    for (Mask l : w.lines) CHECK(std::popcount(l) == 6 && !(l & ~o.next15));
+    CHECK(o.next_night == next_draw_date(R.back().date) && weekday(o.next_night) % 3 == 0);  // a Wednesday or a Saturday
+    CHECK(std::abs(sum_of(o.mac, NMAC) - 1) < 1e-4 && std::abs(sum_of(o.alpha, PARTS) - 1) < 1e-4 && std::abs(sum_of(o.radix, EXPERTS) - 1) < 1e-4);
+    // conditional probability, a part of the mixture: its experts weighted by their predictions, each rule shrunk by empirical Bayes
+    CHECK(std::abs(sum_of(o.cond_w, CEXPERTS) - 1) < 1e-4);
+    for (int r = 0; r < CRULES; r++) CHECK(o.cond.strength(r) >= 1 && !o.cond.cells[r].empty() && o.ct[r].rounds == o.rounds);
+    // the networks' adaptive nested Monte Carlo stays within its bounds; the separate draw map has one power per position
+    CHECK(C.nmc.k0 <= o.k_forecast && o.k_forecast <= C.nmc.kmax && C.nmc.k0 <= o.k_train && o.k_train <= C.nmc.kmax);
+    for (int k = 0; k < PICK; k++) CHECK(std::exp(o.map_m[k]) >= 0.05 && std::exp(o.map_m[k]) <= 20 && o.map_sd[k] > 0 && o.map_sd[k] < 1);
+    // any 4 of the 15 share 3 with some line: the "3 if 4" guarantee
+    int nums[SET], c = 0; for (int i = 0; i < POOL; i++) if (o.next15 >> i & 1) nums[c++] = i;
+    bool all = true;
+    for (int a = 0; a < SET; a++) for (int b = a + 1; b < SET; b++) for (int e = b + 1; e < SET; e++) for (int g = e + 1; g < SET; g++) {
+        const Mask four = Mask(1) << nums[a] | Mask(1) << nums[b] | Mask(1) << nums[e] | Mask(1) << nums[g];
+        all &= std::any_of(w.lines.begin(), w.lines.end(), [&](Mask l) { return std::popcount(l & four) >= 3; });
+    }
+    CHECK(all);
+    std::filesystem::remove_all(dir);
+}
+
+static void reverse_engineering_finds_a_planted_machine_bias(const std::vector<Round>& R, const std::string&) {
+    ThreadsBackend be;
+    const Val v = validate(R, small(), be, 1.5, true, 0);
+    CHECK(v.machine && v.o.alpha[4] > 0.5 && total(v.o.t[4].diff) > 2);
+    const ReverseResult rr = reverse_test(R, 20, 99, be);
+    CHECK(rr.nulls == 20);
+    for (int h = 0; h < NHYP; h++) CHECK(rr.p[h] > 0 && rr.p[h] <= 1);
+}
+
+// The conditional part on its own, walk-forward over the real schedule: draws made 1 + d times likelier for the numbers
+// that follow (j -> 7j + 3 mod 59) any number of the last round before the night. Returns each expert's log score
+// against fair (exact set probabilities).
+static std::array<double, CEXPERTS> conditional_on_followers(const std::vector<Round>& real, double d, uint64_t seed) {
+    std::vector<Round> R = real; std::array<double, CEXPERTS> score{};
+    const double fair_lp = -std::log(choose(POOL, PICK));
+    Conditional cond; int t0 = 0;
+    while (t0 < int(R.size())) {
+        int t1 = t0 + 1; while (t1 < int(R.size()) && R[t1].date == R[t0].date) t1++;
+        double w[POOL]; std::fill(w, w + POOL, 1.0);
+        if (t0 > 0) for (Mask m = R[t0 - 1].draw; m; m &= m - 1) w[(7 * std::countr_zero(m) + 3) % POOL] = 1 + d;
+        for (int t = t0; t < t1; t++) {  // the night's rounds, ball by ball from those weights
+            Rng r{stream(seed, uint64_t(t))}; Mask got = 0; double tot = 0; for (double x : w) tot += x;
+            for (int k = 0; k < PICK; k++) {
+                double u = u53(r) * tot; int i = 0;
+                for (; i < POOL - 1; i++) { if (got >> i & 1) continue; u -= w[i]; if (u < 0) break; }
+                while (got >> i & 1) i--;
+                R[t].order[k] = uint8_t(i); got |= Mask(1) << i; tot -= w[i];
+            }
+            R[t].draw = got;
+        }
+        Dist ctx[XCONTEXTS]; for (int x = 1; x < XCONTEXTS; x++) ctx[x][round_group(x, R[t0])] = 1;
+        std::vector<double> q, lv; double feat[POOL], a[CRULES];
+        cond.forecast(ctx, q, feat, a, lv);
+        for (int t = t0; t < t1; t++) for (int e = 0; e < CEXPERTS; e++) { Probs p; std::copy_n(&q[size_t(e) * POOL], POOL, p.begin()); score[e] += set_logprob(p, R[t].draw) - fair_lp; }
+        cond.learn(R, t0, t1);
+        t0 = t1;
+    }
+    return score;
+}
+static void conditional_finds_planted_followers_and_not_fair_ones(const std::vector<Round>& R, const std::string&) {
+    const auto planted = conditional_on_followers(R, 1.0, 31), fair = conditional_on_followers(R, 0.0, 32);
+    std::printf("    log score vs fair, planted followers: follower %+.2f, combined %+.2f; fair draws: follower %+.2f, combined %+.2f\n",
+                planted[C_FOLLOWER], planted[CRULES], fair[C_FOLLOWER], fair[CRULES]);
+    CHECK(planted[C_FOLLOWER] > 5 && planted[CRULES] > 3);
+    CHECK(fair[CRULES] > -2);  // the learned combination stays near fair when nothing is there (naive Bayes: about -80)
+    for (int e = 0; e < CRULES; e++) CHECK(fair[e] > -15);
+}
+
+static void sources_are_read_as_the_csv_has_them(const std::vector<Round>&, const std::string& csv) {
+    const auto rows = read_csv(csv);
+    std::string page; CHECK(read_file("tests/lottery_co_uk_2026-12-19.html", page));
+    const auto got = parse_lottery_co_uk(page, "2026-12-19");
+    std::vector<Row> want; for (auto& r : rows) if (r[1] == "2026-12-19") want.push_back(r);
+    CHECK(got.size() == 2 && want.size() == 2);
+    for (size_t i = 0; i < std::min(got.size(), want.size()); i++) CHECK(Row(got[i].begin() + 1, got[i].end()) == Row(want[i].begin() + 1, want[i].end()));
+    CHECK(parse_lottery_co_uk("<html>no result yet</html>", "2026-12-23").empty());
+    // merseyworld's feed, newest first, written from the CSV's own rows, reads back as those rows
+    static const char* MON[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    std::vector<Row> old(rows.begin() + 3000, rows.begin() + 3060); std::string feed = "<PRE>\n";
+    for (auto it = old.rbegin(); it != old.rend(); ++it) {
+        const Row& r = *it; const std::string& dt = r[1];
+        feed += "  " + r[0] + ", " + std::string(DAY_NAMES[weekday(dt)]).substr(0, 3) + "," + dt.substr(8, 2) + "," + MON[std::stoi(dt.substr(5, 2)) - 1] + "," + dt.substr(0, 4) + ",";
+        for (int k = 14; k < 20; k++) feed += " " + r[k] + ",";
+        feed += " " + r[9] + ",   " + r[10] + ", " + r[11] + ",   " + r[12] + "  ," + r[13] + "\n";
+    }
+    CHECK(parse_merseyworld(feed + "</PRE>\n") == old);
+}
+
+static void dates_and_exact_tests(const std::vector<Round>&, const std::string&) {
+    CHECK(weekday("2026-12-19") == 6 && weekday("1994-11-19") == 6 && DAY_NAMES[weekday("2026-12-23")] == std::string("Wednesday"));
+    CHECK(next_draw_date("2026-12-19") == "2026-12-23" && next_draw_date("2026-12-23") == "2026-12-26");
+    CHECK(next_draw_date("2024-02-25") == "2024-02-28" && next_draw_date("2024-02-28") == "2024-03-02" && civil_date(civil_days("2000-02-29")) == "2000-02-29");
+    CHECK(std::abs(binom_two_sided(10, 0, 0.5) - 2.0 / 1024) < 1e-12 && std::abs(binom_two_sided(10, 5, 0.5) - 1) < 1e-12);
+    {  // a large cell against the plain sum of every term
+        const int n = 150000, k = 15600; const double p = 6.0 / 59, lk = binom_logpmf(n, k, p) + 1e-9; double s = 0;
+        for (int x = 0; x <= n; x++) if (const double l = binom_logpmf(n, x, p); l <= lk) s += std::exp(l);
+        CHECK(std::abs(binom_two_sided(n, k, p) - s) < 1e-9 * std::max(1.0, s) && s > 1e-4 && s < 0.01);
+    }
+    CHECK(std::abs(chi2_sf(3.841459, 1) - 0.05) < 1e-6 && std::abs(chi2_sf(100, 100) - 0.4813) < 1e-3);
+    CHECK(bh_q({0.01, 0.04, 0.03}) == std::vector<double>({0.03, 0.04, 0.04}));
+}
+
+int main(int argc, char** argv) {
+    std::string csv = "data/uk_lotto_full.csv", results = "results"; std::vector<std::string> only;
+    for (int i = 1; i < argc; i++) {
+        const std::string a = argv[i];
+        if (a == "--csv" && i + 1 < argc) csv = argv[++i]; else if (a == "--results" && i + 1 < argc) results = argv[++i]; else only.push_back(a);
+    }
+    const auto R = load_rounds(csv);
+    using Test = void (*)(const std::vector<Round>&, const std::string&);
+    const std::vector<std::tuple<const char*, Test, std::string>> tests = {
+        {"dates_and_exact_tests", dates_and_exact_tests, ""},
+        {"sources_are_read_as_the_csv_has_them", sources_are_read_as_the_csv_has_them, csv},
+        {"conditional_finds_planted_followers_and_not_fair_ones", conditional_finds_planted_followers_and_not_fair_ones, ""},
+        {"lock_free_threads_match_one_core", lock_free_threads_match_one_core, ""},
+        {"one_fifteen_number_wheel", one_fifteen_number_wheel, results},
+        {"reverse_engineering_finds_a_planted_machine_bias", reverse_engineering_finds_a_planted_machine_bias, ""},
+        {"finds_a_planted_bias_and_not_a_fair_one", finds_a_planted_bias_and_not_a_fair_one, ""},
+    };
+    for (auto& [name, test, arg] : tests) {
+        if (!only.empty() && std::find(only.begin(), only.end(), name) == only.end()) continue;
+        const int before = failed; std::printf("%s\n", name); std::fflush(stdout);
+        test(R, arg);
+        std::printf("  %s\n", failed == before ? "ok" : "FAILED"); std::fflush(stdout);
+    }
+    std::printf(failed ? "%d checks failed\n" : "all passed\n", failed);
+    return failed ? 1 : 0;
+}
