@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1.7
-# Builds the simulator on Alpine. The toolchain layer is cached, so only the compile steps rerun when a
-# source changes.
+# Builds the native programs (assimilate, fetch, tests) and the browser simulator on Alpine. The toolchain layer is
+# cached, so only the compile steps rerun when a source changes.
 #
-#   native driver:   docker build --network=host --target native --output type=local,dest=sim/bin sim
+#   native programs: docker build --network=host --target native --output type=local,dest=sim/bin sim
 #   browser build:   docker build --network=host --target web --output type=local,dest=results/exports sim
 #
 # Behind a TLS-inspecting proxy add: --secret id=ca,src=<CA bundle> (mounted only while packages install).
@@ -16,11 +16,13 @@ WORKDIR /src
 COPY kernel.hpp .
 
 FROM toolchain AS native-build
-COPY data.hpp models.hpp threads.hpp assimilate.hpp drawmap.hpp nn.hpp radix.hpp reverse.hpp conditional.hpp assimilate.cpp ./
-RUN g++ -std=c++20 -O3 -march=x86-64-v2 -Wall -Wextra -Werror -pthread -static -o assimilate assimilate.cpp
+COPY data.hpp models.hpp threads.hpp assimilate.hpp drawmap.hpp nn.hpp radix.hpp reverse.hpp conditional.hpp pipeline.hpp sources.hpp \
+     assimilate.cpp fetch.cpp tests.cpp ./
+RUN for p in assimilate fetch tests; do \
+      g++ -std=c++20 -O3 -march=x86-64-v2 -Wall -Wextra -Werror -pthread -static -o $p $p.cpp || exit 1; done
 
 FROM scratch AS native
-COPY --from=native-build /src/assimilate /assimilate
+COPY --from=native-build /src/assimilate /src/fetch /src/tests /
 
 FROM toolchain AS web-build
 COPY web.cpp .

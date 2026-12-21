@@ -212,10 +212,51 @@ inline double fair_p_line3() {  // a 3-if-4 wheel holds a 3+ line: every subset 
     }
     return hit / choose(POOL, PICK);
 }
+inline double binom_logpmf(double n, double x, double p) { return std::lgamma(n + 1) - std::lgamma(x + 1) - std::lgamma(n - x + 1) + x * std::log(p) + (n - x) * std::log1p(-p); }
 inline double binom_sf(int n, int h, double p) {  // P(X >= h), X ~ Binomial(n, p)
     double s = 0;
-    for (int x = h; x <= n; x++) s += std::exp(std::lgamma(n + 1.0) - std::lgamma(x + 1.0) - std::lgamma(n - x + 1.0) + x * std::log(p) + (n - x) * std::log1p(-p));
+    for (int x = h; x <= n; x++) s += std::exp(binom_logpmf(n, x, p));
     return std::min(1.0, s);
+}
+// Exact two-sided binomial p: the chance of every count no likelier than k. Summed outward from the mode by the ratio of
+// successive terms, until they vanish, so a cell of 150,000 numbers costs a few thousand steps.
+inline double binom_two_sided(int n, int k, double p) {
+    if (n <= 0) return 1.0;
+    const int mode = std::min(n, int((n + 1) * p));
+    const double lm = binom_logpmf(n, mode, p), lk = binom_logpmf(n, k, p) + 1e-9, odds = std::log(p / (1 - p));
+    double s = 0, l = 0;  // l: log of the term over the mode's
+    for (int x = mode; x <= n && l > -800; x++) { if (x > mode) l += std::log(double(n - x + 1) / x) + odds; if (lm + l <= lk) s += std::exp(l); }
+    l = 0;
+    for (int x = mode - 1; x >= 0 && l > -800; x--) { l += std::log(double(x + 1) / (n - x)) - odds; if (lm + l <= lk) s += std::exp(l); }
+    return std::min(1.0, s * std::exp(lm));
+}
+// P(chi-square with df degrees of freedom >= x): the regularised upper incomplete gamma Q(df / 2, x / 2), by its series
+// below a + 1 and its continued fraction above
+inline double chi2_sf(double x, double df) {
+    const double a = df / 2, y = x / 2;
+    if (y <= 0) return 1.0;
+    const double front = std::exp(-y + a * std::log(y) - std::lgamma(a));
+    if (y < a + 1) {
+        double s = 1 / a, t = s;
+        for (int n = 1; n < 10000 && std::abs(t) > std::abs(s) * 1e-15; n++) s += t *= y / (a + n);
+        return std::clamp(1 - s * front, 0.0, 1.0);
+    }
+    double b = y + 1 - a, c = 1e300, d = 1 / b, h = d;
+    for (int i = 1; i < 10000; i++) {
+        const double an = -i * (i - a); b += 2;
+        d = an * d + b; if (std::abs(d) < 1e-300) d = 1e-300;
+        c = b + an / c; if (std::abs(c) < 1e-300) c = 1e-300;
+        d = 1 / d; h *= d * c;
+        if (std::abs(d * c - 1) < 1e-15) break;
+    }
+    return std::clamp(front * h, 0.0, 1.0);
+}
+inline std::vector<double> bh_q(const std::vector<double>& p) {  // Benjamini-Hochberg q-values, in the given order
+    const size_t m = p.size(); std::vector<size_t> o(m); std::iota(o.begin(), o.end(), 0);
+    std::sort(o.begin(), o.end(), [&](size_t a, size_t b) { return p[a] < p[b]; });
+    std::vector<double> q(m); double run = 1;
+    for (size_t r = m; r > 0; r--) { run = std::min(run, p[o[r - 1]] * m / r); q[o[r - 1]] = run; }
+    return q;
 }
 inline double sign_flip_p(const std::vector<double>& d, int B, uint64_t seed) {  // one-sided: P(sum with random signs >= the real sum)
     double obs = 0; for (double x : d) obs += x;
