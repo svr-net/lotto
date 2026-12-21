@@ -46,7 +46,7 @@ static void finds_a_planted_bias_and_not_a_fair_one(const std::vector<Round>& R,
     const Calib cm = calibrate(mix, p4, 5252 + MODELS - 1);
     CHECK(cm.forecast4 > 1.5 * p4 && cm.event_log > 0 && cm.calib_p > 0.001);
     // conditional probability finds the planted numbers too (its "number" rule), and on the fair history loses little
-    CHECK(llr(B.t[PARTS - 1]) > 10 && llr(B.ct[C_NUMBER]) > 10 && B.cond.strength(C_NUMBER) < NO_CONDITIONING);
+    CHECK(llr(B.t[PARTS - 1]) > 10 && llr(B.ct[C_NUMBER]) > 10 && B.cond.strength(C_NUMBER).differ() > 0.99);
     CHECK(llr(F.t[PARTS - 1]) > -3 && llr(F.ct[CRULES]) > -3);
 }
 
@@ -70,9 +70,12 @@ static void one_fifteen_number_wheel(const std::vector<Round>& R, const std::str
     for (Mask l : w.lines) CHECK(std::popcount(l) == 6 && !(l & ~o.next15));
     CHECK(o.next_night == next_draw_date(R.back().date) && weekday(o.next_night) % 3 == 0);  // a Wednesday or a Saturday
     CHECK(std::abs(sum_of(o.mac, NMAC) - 1) < 1e-4 && std::abs(sum_of(o.alpha, PARTS) - 1) < 1e-4 && std::abs(sum_of(o.radix, EXPERTS) - 1) < 1e-4);
-    // conditional probability, a part of the mixture: its experts weighted by their predictions, each rule shrunk by empirical Bayes
+    // conditional probability, a part of the mixture: its experts weighted by their predictions, each rule's strength a distribution
     CHECK(std::abs(sum_of(o.cond_w, CEXPERTS) - 1) < 1e-4);
-    for (int r = 0; r < CRULES; r++) CHECK(o.cond.strength(r) >= 1 && !o.cond.cells[r].empty() && o.ct[r].rounds == o.rounds);
+    for (int r = 0; r < CRULES; r++) {
+        const Strength S = o.cond.strength(r); double w = S.none; for (double x : S.w) w += x;
+        CHECK(std::abs(w - 1) < 1e-9 && S.none > 0 && !o.cond.cells[r].empty() && o.ct[r].rounds == o.rounds);
+    }
     // the networks' adaptive nested Monte Carlo stays within its bounds; the separate draw map has one power per position
     CHECK(C.nmc.k0 <= o.k_forecast && o.k_forecast <= C.nmc.kmax && C.nmc.k0 <= o.k_train && o.k_train <= C.nmc.kmax);
     for (int k = 0; k < PICK; k++) CHECK(std::exp(o.map_m[k]) >= 0.05 && std::exp(o.map_m[k]) <= 20 && o.map_sd[k] > 0 && o.map_sd[k] < 1);
@@ -118,11 +121,15 @@ static std::array<double, CEXPERTS> conditional_on_followers(const std::vector<R
             R[t].draw = got;
         }
         Dist ctx[XCONTEXTS]; for (int x = 1; x < XCONTEXTS; x++) ctx[x][round_group(x, R[t0])] = 1;
-        std::vector<double> q, lv; double feat[POOL], a[CRULES];
-        cond.forecast(ctx, q, feat, a, lv);
+        std::vector<double> q, lv; double feat[POOL], differ[CRULES];
+        cond.forecast(ctx, q, feat, differ, lv);
         for (int t = t0; t < t1; t++) for (int e = 0; e < CEXPERTS; e++) { Probs p; std::copy_n(&q[size_t(e) * POOL], POOL, p.begin()); score[e] += set_logprob(p, R[t].draw) - fair_lp; }
         cond.learn(R, t0, t1);
         t0 = t1;
+    }
+    for (int r = 0; r < CRULES; r++) {  // each rule's running log Bayes factors are its cells', computed afresh
+        double s[NA] = {}; for (auto& [key, c] : cond.cells[r]) { Cell fresh{c.n, c.k}; fresh.refresh(Conditional::P, s); }
+        for (int j = 0; j < NA; j++) CHECK(std::abs(s[j] - cond.lbf[r][j]) < 1e-6 * std::max(1.0, std::abs(s[j])));
     }
     return score;
 }
@@ -131,8 +138,8 @@ static void conditional_finds_planted_followers_and_not_fair_ones(const std::vec
     std::printf("    log score vs fair, planted followers: follower %+.2f, combined %+.2f; fair draws: follower %+.2f, combined %+.2f\n",
                 planted[C_FOLLOWER], planted[CRULES], fair[C_FOLLOWER], fair[CRULES]);
     CHECK(planted[C_FOLLOWER] > 5 && planted[CRULES] > 3);
-    CHECK(fair[CRULES] > -2);  // the learned combination stays near fair when nothing is there (naive Bayes: about -80)
-    for (int e = 0; e < CRULES; e++) CHECK(fair[e] > -15);
+    CHECK(fair[CRULES] > -1);  // the learned combination stays near fair when nothing is there (naive Bayes: about -80)
+    for (int e = 0; e < CRULES; e++) CHECK(fair[e] > -5);  // and so does every rule (a point estimate of the strength: down to -10)
 }
 
 static void sources_are_read_as_the_csv_has_them(const std::vector<Round>&, const std::string& csv) {

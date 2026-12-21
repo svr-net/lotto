@@ -121,7 +121,7 @@ struct Outcome {
     double ctx_logp[3] = {}, ctx_hits[3] = {}; int ctx_n = 0;  // forecasting the machine, the ball set and the pair: log score, hits
     Conditional cond;              // the conditional part as it stands after the last night: its cells are the report's tables
     Tally ct[CEXPERTS];            // each conditional expert walk-forward: its log score against fair, its top 15's 4+ rounds
-    int cond_on[CRULES] = {};      // the scored nights on which empirical Bayes conditioned on each rule
+    double cond_on[CRULES] = {};   // each rule's chance that its cells differ, summed over the scored nights
     int rounds = 0, nights = 0; std::string first_night, last_night;
     Mask next15 = 0; double next_forecast4 = 0, next_forecast4_se = 0; std::string next_night; std::array<double, POOL> next_q{};
 };
@@ -216,8 +216,8 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         Dist cctx[XCONTEXTS]; cctx[X_DAY][DAY_NAMES[weekday(night)]] = 1;
         constexpr int CX[PAIR + 1] = {X_MACHINE, X_SET, X_PAIRING};
         for (int h = 0; h <= PAIR; h++) for (int sl = 0; sl < slots; sl++) for (auto& [k, pk] : ctx[h].predict(prev[h], sl)) cctx[CX[h]][k] += pk / slots;
-        std::vector<double> cq, cv; double cfeat[POOL], cprior[CRULES];
-        cond.forecast(cctx, cq, cfeat, cprior, cv);
+        std::vector<double> cq, cv; double cfeat[POOL], cdiffer[CRULES];
+        cond.forecast(cctx, cq, cfeat, cdiffer, cv);
         double wcond[CEXPERTS]; normalise(lw_cond, wcond, CEXPERTS);
         // the networks' nested Monte Carlo is reset on the conditional distribution: its centre is the filter's
         // log-forecast plus the conditional part's log-lift (its experts by their weights), its spread the filter's
@@ -337,7 +337,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         for (auto& lr : lpr) for (int e = 0; e < EXPERTS; e++) lw_rad[e] += lr[e];
         for (auto& lm : lpm) for (int j = 0; j < NMAC; j++) lw_mac[j] += lm[j];
         for (auto& lc : lpc) for (int e = 0; e < CEXPERTS; e++) lw_cond[e] += lc[e];
-        if (scored) for (int r = 0; r < CRULES; r++) out.cond_on[r] += cprior[r] < NO_CONDITIONING;
+        if (scored) for (int r = 0; r < CRULES; r++) out.cond_on[r] += cdiffer[r];
         cond.learn(R, t0, t1);
         std::vector<Order> night_orders; for (int t = t0; t < t1; t++) night_orders.push_back(R[t].order);
         learn_map(map, M, wm[PARTS], night_orders, be);  // the map learns from the mixture's machines, apart from every model
@@ -391,8 +391,9 @@ inline void write_conditional(FILE* f, const Outcome& o, double p4, const char* 
         std::fprintf(f, "%s  \"%s\": {\"weight\": %.6f, \"log_lik_ratio\": %.4f, \"p_better\": %.4f, \"rounds\": %d, \"hits4\": %d, \"rate4\": %.5f, \"p4\": %.4f", ind, COND_NAMES[e],
                      o.cond_w[e], sum, p_better(T, 6060 + e), T.rounds, T.hits4, T.rounds ? double(T.hits4) / T.rounds : 0, binom_sf(T.rounds, T.hits4, p4));
         if (e < CRULES) {
-            std::fprintf(f, ", \"prior_strength\": %.4g, \"conditioned\": %.4f, \"exponent\": %.4f, \"exponent_sd\": %.4f", o.cond.strength(e), o.nights ? double(o.cond_on[e]) / o.nights : 0,
-                         em[e], es[e]);
+            const Strength S = o.cond.strength(e);
+            std::fprintf(f, ", \"differ\": %.4f, \"strength\": %.4g, \"conditioned\": %.4f, \"exponent\": %.4f, \"exponent_sd\": %.4f", S.differ(), S.typical(),
+                         o.nights ? o.cond_on[e] / o.nights : 0, em[e], es[e]);
             if (R) { std::fprintf(f, ", "); o.cond.write_cells(f, e); }
         }
         std::fprintf(f, "}%s\n", e + 1 < CEXPERTS ? "," : "");
@@ -443,9 +444,9 @@ inline void print_outcome(const char* label, const Outcome& o, double p4, double
                 o.first_night.c_str(), o.tau_q[1], o.tau_q[0], o.tau_q[2], o.memory_q[1], o.log_ev_vs_fair, o.alpha[0], o.alpha[1], o.alpha[2], o.alpha[3], o.alpha[4], o.alpha[5]);
     std::printf("  conditional (weight, log score vs fair):");
     for (int e = 0; e < CEXPERTS; e++) { double s = 0; for (double d : o.ct[e].diff) s += d; std::printf(" %s %.3f %+.2f", COND_NAMES[e], o.cond_w[e], s); }
-    std::printf("\n  conditioned now (empirical Bayes prior, exponent):");
+    std::printf("\n  cells differ now (chance > 50%%, exponent):");
     double em[CRULES], es[CRULES]; const double scale = o.cond.exponents(em, es);
-    for (int r = 0; r < CRULES; r++) if (o.cond.strength(r) < NO_CONDITIONING) std::printf(" %s (%.0f, %+.2f)", COND_NAMES[r], o.cond.strength(r), em[r]);
+    for (int r = 0; r < CRULES; r++) if (const double d = o.cond.strength(r).differ(); d > 0.5) std::printf(" %s (%.0f%%, %+.2f)", COND_NAMES[r], 100 * d, em[r]);
     std::printf("; combination scale %.3f", scale);
     std::printf("\n");
     std::printf("  draw map beta by position:"); for (int k = 0; k < PICK; k++) std::printf(" %.3f", std::exp(o.map_m[k]));

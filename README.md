@@ -53,11 +53,14 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
     rounds; a neighbour, the same final digit or others of its decade in the last round; odd and low, by the last
     round's balance; the last bonus ball; every pair (i given j in the last round); the weekday; the machine, the ball
     set and the pairing that run the round, and what each drew the last time it ran. Every event is read as it stood
-    before the night, for learning and forecasting alike. Each rule is shrunk by empirical Bayes (DerSimonian-Laird:
-    no conditioning unless its cells vary more than chance gives) and is a forecast of its own; "combined" weighs every
-    rule's log-lift by an exponent learned from the real orders (a Gaussian over the exponents, a Laplace step on every
-    draw, from a prior of 0, at the scale the draws' evidence chooses), so rules are combined only as far as the draws
-    support them. On fair simulated draws multiplying every lift (naive Bayes) loses about 80 nats; this, about one.
+    before the night, for learning and forecasting alike. Each rule's cells are shrunk towards 6/59 by a Beta prior
+    whose strength is averaged over, not estimated: every strength, and no conditioning at all (as likely a priori as
+    all of them together), weighted by the exact likelihood of the rule's cells, so chance patterns leave a rule near
+    6/59 (a point estimate of the strength conditioned on chance a third of the time and lost about nine times as
+    much on fair draws). Each rule is a forecast of its own; "combined" weighs every rule's log-lift by an exponent
+    learned from the real orders (a Gaussian over the exponents, a Laplace step on every draw, from a prior of 0, at
+    the scale the draws' evidence chooses), so rules are combined only as far as the draws support them. On fair
+    simulated draws multiplying every lift (naive Bayes) loses about 80 nats; this, under one.
     The rules are weighted by their real predictions, the combined log-lift is a network input, and every rule's
     cells, with exact tests adjusted for multiple comparisons, are the report's "Conditional" tab, beside the pair,
     ball-position and same-night families.
