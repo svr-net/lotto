@@ -17,11 +17,14 @@
 //   reverse-engineered machine   the physical hypotheses of reverse.hpp that forecast sets (a bias per machine, per
 //                     ball set, per pairing; repeats, neighbours, final digits of the last round), each learned on every
 //                     real draw, the machine and set of the coming night forecast from the schedule, weighted the same way;
-//   conditional       P(a number is drawn | an event before the night) for 20 events (conditional.hpp): the number, its
-//                     repeats, gaps, counts, neighbours, digits, the last round's bonus, odd and low counts, followers,
-//                     the weekday, the machine, the ball set and what they last drew; learned on every real round, each
-//                     rule shrunk by empirical Bayes; every rule and their learned combination an expert, weighted the
-//                     same way; also a network input;
+//   conditional       25 rules of conditional probability (conditional.hpp): P(a number is drawn | an event before the
+//                     night) for 22 events (the number, its repeats, gaps, counts, distances, digits, the last round's
+//                     bonus, odd and low counts, followers of a number or a pair, the weekday, the machine, the ball set
+//                     and what they last drew) and 3 rules of ties, which pairs and triplets come out together in the
+//                     same round (every pair, every triplet, and pairs by distance), each a machine whose balls lift
+//                     the next ball's chance; learned on every real round, each rule shrunk towards
+//                     chance by averaging over its prior strength; every rule and their learned combination an expert,
+//                     weighted the same way; also a network input;
 //   mixture           fair, filter, network, radix, machine and conditional at equal prior weight, then weighted by their
 //                     real predictions.
 //   draw map          every forecast is a distribution over machines; how a machine becomes a draw is mapped separately
@@ -216,15 +219,16 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         Dist cctx[XCONTEXTS]; cctx[X_DAY][DAY_NAMES[weekday(night)]] = 1;
         constexpr int CX[PAIR + 1] = {X_MACHINE, X_SET, X_PAIRING};
         for (int h = 0; h <= PAIR; h++) for (int sl = 0; sl < slots; sl++) for (auto& [k, pk] : ctx[h].predict(prev[h], sl)) cctx[CX[h]][k] += pk / slots;
-        std::vector<double> cq, cv; double cfeat[POOL], cdiffer[CRULES];
-        cond.forecast(cctx, cq, cfeat, cdiffer, cv);
+        std::vector<Mixture> cexp; std::vector<double> cv; double cfeat[POOL], cdiffer[CRULES];
+        cond.forecast(cctx, cexp, cfeat, cdiffer, cv);
         double wcond[CEXPERTS]; normalise(lw_cond, wcond, CEXPERTS);
+        std::vector<std::array<double, POOL>> cm(CEXPERTS); for (int e = 0; e < CEXPERTS; e++) cm[e] = cexp[e].marginal();
         // the networks' nested Monte Carlo is reset on the conditional distribution: its centre is the filter's
         // log-forecast plus the conditional part's log-lift (its experts by their weights), its spread the filter's
         // uncertainty and the conditional cells' posterior uncertainty together
         double clift[POOL], csd[POOL];
         for (int i = 0; i < POOL; i++) {
-            double q = 0, v = 0; for (int e = 0; e < CEXPERTS; e++) { q += wcond[e] * cq[size_t(e) * POOL + i]; v += wcond[e] * cv[size_t(e) * POOL + i]; }
+            double q = 0, v = 0; for (int e = 0; e < CEXPERTS; e++) { q += wcond[e] * cm[e][i]; v += wcond[e] * cv[size_t(e) * POOL + i]; }
             clift[i] = std::log(POOL * q); csd[i] = std::sqrt(sd[i] * sd[i] + v);
         }
         std::vector<double> raw(POOL * Mlp::F), X; double base[POOL];
@@ -243,15 +247,15 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         // every part's machines in one list, mapped to draws once: fair, filter, networks, radix, machine-aware. all.w holds
         // each machine's weight within its own sub-model (a network, a radix expert, a hypothesis); sub the sub-model's weight
         double alpha[PARTS]; normalise(lw, alpha, PARTS);
-        Mixture all; std::vector<double> sub; int off[PARTS + 1], net_off[NETS + 1], mac_off[NMAC + 1];
+        Mixture all; std::vector<double> sub; int off[PARTS + 1], net_off[NETS + 1], mac_off[NMAC + 1], cond_off[CEXPERTS + 1];
         auto put = [&](const Mixture& m, double w) { all.add(m, 1.0); sub.insert(sub.end(), m.size(), w); };
         off[0] = all.size(); put(fair, 1);
         off[1] = all.size(); put(filt, 1);
         off[2] = all.size(); for (int k = 0; k < NETS; k++) { net_off[k] = all.size(); Mixture one; one.w.assign(knet[k], 1.0 / knet[k]); one.q = qnet[k]; put(one, wnet[k]); }
         net_off[NETS] = off[3] = all.size(); for (int e = 0; e < EXPERTS; e++) put(Mixture::single(&rq[size_t(e) * POOL]), wrad[e]);
         off[4] = all.size(); for (int j = 0; j < NMAC; j++) { mac_off[j] = all.size(); put(mh[j], wmac[j]); }
-        mac_off[NMAC] = off[5] = all.size(); for (int e = 0; e < CEXPERTS; e++) put(Mixture::single(&cq[size_t(e) * POOL]), wcond[e]);
-        off[PARTS] = all.size();
+        mac_off[NMAC] = off[5] = all.size(); for (int e = 0; e < CEXPERTS; e++) { cond_off[e] = all.size(); put(cexp[e], wcond[e]); }
+        cond_off[CEXPERTS] = off[PARTS] = all.size();
         const Mapped M(all, map, be);
         std::vector<double> wm[MODELS];  // each model's weights over the list (zero outside its part); the mixture's over all of it
         for (int m = 0; m < MODELS; m++) wm[m].assign(all.size(), 0.0);
@@ -274,6 +278,15 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         // ---- score the night's real rounds: every machine's exact probability of the set, through the map
         std::vector<std::array<double, PARTS>> lps; std::vector<std::array<double, NETS>> lpn; std::vector<std::array<double, EXPERTS>> lpr; std::vector<std::array<double, NMAC>> lpm; std::vector<std::array<double, CEXPERTS>> lpc;
         std::vector<double> rc(all.size());
+        // each conditional expert's 15 likeliest numbers: by its ball probabilities, or for an expert with ties by how
+        // often each number comes out in its simulated draws
+        Mask cond15[CEXPERTS] = {};
+        if (scored) for (int e = 0; e < CEXPERTS; e++) {
+            if (cexp[e].ties.empty()) { cond15[e] = top_set(cm[e], SET); continue; }
+            std::vector<double> we(all.size(), 0.0); for (int c = cond_off[e]; c < cond_off[e + 1]; c++) we[c] = all.w[c];
+            std::array<double, POOL> seen{}; for (Mask d : M.sample(we, std::max(64, C.samples / 4), stream(ns, 50 + e), be)) for (; d; d &= d - 1) seen[std::countr_zero(d)]++;
+            cond15[e] = top_set(seen, SET);
+        }
         for (int t = t0; t < t1; t++) {
             be.parallel(all.size(), [&](int a, int b) { for (int c = a; c < b; c++) rc[c] = M.set_prob(c, R[t].draw) / fair_p; });
             auto range = [&](int a, int b) { double s = 0; for (int c = a; c < b; c++) s += all.w[c] * rc[c]; return s; };  // a sub-model's P(set) / fair
@@ -285,10 +298,9 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             std::array<double, NMAC> lm; double pm = 0;
             for (int j = 0; j < NMAC; j++) { const double r = range(mac_off[j], mac_off[j + 1]); lm[j] = lg(r); pm += wmac[j] * r; }
             std::array<double, CEXPERTS> lc; double pc = 0;
-            for (int e = 0; e < CEXPERTS; e++) { lc[e] = lg(rc[off[5] + e]); pc += wcond[e] * rc[off[5] + e]; }
-            if (scored) for (int e = 0; e < CEXPERTS; e++) {  // each conditional expert on its own, its 15 its most likely
-                std::array<double, POOL> qe; std::copy_n(&cq[size_t(e) * POOL], POOL, qe.begin());
-                Tally& T = out.ct[e]; T.diff.push_back(lc[e] - fair_lp); T.rounds++; T.hits4 += std::popcount(R[t].draw & top_set(qe, SET)) >= 4;
+            for (int e = 0; e < CEXPERTS; e++) { const double r = range(cond_off[e], cond_off[e + 1]); lc[e] = lg(r); pc += wcond[e] * r; }
+            if (scored) for (int e = 0; e < CEXPERTS; e++) {  // each conditional expert on its own, with its 15
+                Tally& T = out.ct[e]; T.diff.push_back(lc[e] - fair_lp); T.rounds++; T.hits4 += std::popcount(R[t].draw & cond15[e]) >= 4;
             }
             std::array<double, PARTS> lp = {lg(rc[0]), lg(range(off[1], off[2])), lg(pn), lg(pr), lg(pm), lg(pc)};
             double mixp = 0; for (int m = 0; m < PARTS; m++) mixp += alpha[m] * std::exp(lp[m] - fair_lp);
@@ -380,9 +392,9 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
 
 // ---------------------------------------------------------------- reporting
 inline std::string mask_json(Mask m) { std::string s = "["; for (int i = 0; i < POOL; i++) if (m >> i & 1) s += (s.size() > 1 ? ", " : "") + std::to_string(i + 1); return s + "]"; }
-// The conditional part: per expert its weight, its walk-forward log score against fair and its top 15's 4+ rounds; per
-// rule its empirical Bayes prior strength (1e12: its cells vary no more than chance, no conditioning), the share of
-// nights it conditioned, its exponent in the combination and, with the real draws (R), its cells and the family tests
+// The conditional part: per expert its weight, its walk-forward log score against fair and its 15's 4+ rounds; per
+// rule the chance its cells differ from chance (now, and averaged over the scored nights), its typical strength if they
+// do, its exponent in the combination and, with the real draws (R), its cells and the family tests
 inline void write_conditional(FILE* f, const Outcome& o, double p4, const char* ind, const std::vector<Round>* R) {
     double em[CRULES], es[CRULES]; const double scale = o.cond.exponents(em, es);
     std::fprintf(f, "%s\"conditional\": {\"combination_scale\": %.4f, \"rules\": {\n", ind, scale);

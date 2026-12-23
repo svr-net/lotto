@@ -74,7 +74,7 @@ static void one_fifteen_number_wheel(const std::vector<Round>& R, const std::str
     CHECK(std::abs(sum_of(o.cond_w, CEXPERTS) - 1) < 1e-4);
     for (int r = 0; r < CRULES; r++) {
         const Strength S = o.cond.strength(r); double w = S.none; for (double x : S.w) w += x;
-        CHECK(std::abs(w - 1) < 1e-9 && S.none > 0 && !o.cond.cells[r].empty() && o.ct[r].rounds == o.rounds);
+        CHECK(std::abs(w - 1) < 1e-9 && S.none > 0 && o.cond.cell_count(r) > 0 && o.ct[r].rounds == o.rounds);
     }
     // the networks' adaptive nested Monte Carlo stays within its bounds; the separate draw map has one power per position
     CHECK(C.nmc.k0 <= o.k_forecast && o.k_forecast <= C.nmc.kmax && C.nmc.k0 <= o.k_train && o.k_train <= C.nmc.kmax);
@@ -99,45 +99,72 @@ static void reverse_engineering_finds_a_planted_machine_bias(const std::vector<R
     for (int h = 0; h < NHYP; h++) CHECK(rr.p[h] > 0 && rr.p[h] <= 1);
 }
 
-// The conditional part on its own, walk-forward over the real schedule: draws made 1 + d times likelier for the numbers
-// that follow (j -> 7j + 3 mod 59) any number of the last round before the night. Returns each expert's log score
-// against fair (exact set probabilities).
-static std::array<double, CEXPERTS> conditional_on_followers(const std::vector<Round>& real, double d, uint64_t seed) {
+// The conditional part on its own, walk-forward over the real schedule, on draws with a planted event made 1 + d times
+// likelier: followers (the number 7j + 3 mod 59 of each number j of the last round before the night), partners (once
+// ball j is out, 7j + 3 mod 59 in the same round), neighbours (once ball j is out, j - 1 and j + 1 in the same round)
+// or triplets (once balls i and j are out, 7ij + 3 mod 59 in the same round); d = 0 draws fair. Returns each expert's log score against fair: exact set probabilities through the draw map
+// at beta = 1, ties included.
+enum Planted { FOLLOWERS, PARTNERS, CONSECUTIVE, TRIPLETS };
+static std::array<double, CEXPERTS> conditional_on(const std::vector<Round>& real, Planted kind, double d, uint64_t seed) {
     std::vector<Round> R = real; std::array<double, CEXPERTS> score{};
-    const double fair_lp = -std::log(choose(POOL, PICK));
-    Conditional cond; int t0 = 0;
+    const double fair_p = 1 / choose(POOL, PICK);
+    auto partner = [](int j) { return (7 * j + 3) % POOL; };
+    Conditional cond; CpuBackend be; int t0 = 0;
     while (t0 < int(R.size())) {
         int t1 = t0 + 1; while (t1 < int(R.size()) && R[t1].date == R[t0].date) t1++;
-        double w[POOL]; std::fill(w, w + POOL, 1.0);
-        if (t0 > 0) for (Mask m = R[t0 - 1].draw; m; m &= m - 1) w[(7 * std::countr_zero(m) + 3) % POOL] = 1 + d;
-        for (int t = t0; t < t1; t++) {  // the night's rounds, ball by ball from those weights
-            Rng r{stream(seed, uint64_t(t))}; Mask got = 0; double tot = 0; for (double x : w) tot += x;
+        double base[POOL]; std::fill(base, base + POOL, 1.0);
+        if (kind == FOLLOWERS && t0 > 0) for (Mask m = R[t0 - 1].draw; m; m &= m - 1) base[partner(std::countr_zero(m))] = 1 + d;
+        for (int t = t0; t < t1; t++) {  // the night's rounds, ball by ball
+            Rng r{stream(seed, uint64_t(t))}; Mask got = 0;
             for (int k = 0; k < PICK; k++) {
+                double w[POOL], tot = 0;
+                for (int i = 0; i < POOL; i++) w[i] = base[i];
+                for (int a = 0; a < k; a++) {
+                    if (kind == PARTNERS) w[partner(R[t].order[a])] *= 1 + d;
+                    if (kind == CONSECUTIVE) for (int j : {R[t].order[a] - 1, R[t].order[a] + 1}) if (j >= 0 && j < POOL) w[j] *= 1 + d;
+                    if (kind == TRIPLETS) for (int b = 0; b < a; b++) w[(7 * R[t].order[a] * R[t].order[b] + 3) % POOL] *= 1 + d;
+                }
+                for (int i = 0; i < POOL; i++) if (!(got >> i & 1)) tot += w[i];
                 double u = u53(r) * tot; int i = 0;
                 for (; i < POOL - 1; i++) { if (got >> i & 1) continue; u -= w[i]; if (u < 0) break; }
                 while (got >> i & 1) i--;
-                R[t].order[k] = uint8_t(i); got |= Mask(1) << i; tot -= w[i];
+                R[t].order[k] = uint8_t(i); got |= Mask(1) << i;
             }
             R[t].draw = got;
         }
         Dist ctx[XCONTEXTS]; for (int x = 1; x < XCONTEXTS; x++) ctx[x][round_group(x, R[t0])] = 1;
-        std::vector<double> q, lv; double feat[POOL], differ[CRULES];
-        cond.forecast(ctx, q, feat, differ, lv);
-        for (int t = t0; t < t1; t++) for (int e = 0; e < CEXPERTS; e++) { Probs p; std::copy_n(&q[size_t(e) * POOL], POOL, p.begin()); score[e] += set_logprob(p, R[t].draw) - fair_lp; }
+        std::vector<Mixture> experts; std::vector<double> lv; double feat[POOL], differ[CRULES];
+        cond.forecast(ctx, experts, feat, differ, lv);
+        Mixture all; int off[CEXPERTS + 1];
+        for (int e = 0; e < CEXPERTS; e++) { off[e] = all.size(); all.add(experts[e], 1.0); }
+        off[CEXPERTS] = all.size();
+        const Mapped M(all, DrawMap{}, be);
+        for (int t = t0; t < t1; t++) for (int e = 0; e < CEXPERTS; e++) {
+            double p = 0; for (int c = off[e]; c < off[e + 1]; c++) p += all.w[c] * M.set_prob(c, R[t].draw);
+            score[e] += std::log(p / fair_p);
+        }
         cond.learn(R, t0, t1);
         t0 = t1;
     }
-    for (int r = 0; r < CRULES; r++) {  // each rule's running log Bayes factors are its cells', computed afresh
-        double s[NA] = {}; for (auto& [key, c] : cond.cells[r]) { Cell fresh{c.n, c.k}; fresh.refresh(Conditional::P, s); }
+    for (int r = 0; r < CRULES; r++) {  // each rule's log Bayes factors are its cells', computed afresh
+        double s[NA] = {};
+        if (!together(r)) for (auto& [key, c] : cond.cells[r]) { Cell fresh{c.n, c.k}; fresh.refresh(Conditional::P, s); }
+        else { const Together& t = cond.tog[r - C_TOGETHER]; for (size_t c = 0; c < t.name.size(); c++) for (int j = 0; j < NA; j++) s[j] += cell_lbf(t.n_eff(c), t.k_eff(c), t.p, A_GRID[j]); }
         for (int j = 0; j < NA; j++) CHECK(std::abs(s[j] - cond.lbf[r][j]) < 1e-6 * std::max(1.0, std::abs(s[j])));
     }
     return score;
 }
-static void conditional_finds_planted_followers_and_not_fair_ones(const std::vector<Round>& R, const std::string&) {
-    const auto planted = conditional_on_followers(R, 1.0, 31), fair = conditional_on_followers(R, 0.0, 32);
-    std::printf("    log score vs fair, planted followers: follower %+.2f, combined %+.2f; fair draws: follower %+.2f, combined %+.2f\n",
-                planted[C_FOLLOWER], planted[CRULES], fair[C_FOLLOWER], fair[CRULES]);
-    CHECK(planted[C_FOLLOWER] > 5 && planted[CRULES] > 3);
+static void conditional_finds_planted_events_and_not_fair_ones(const std::vector<Round>& R, const std::string&) {
+    const auto followers = conditional_on(R, FOLLOWERS, 1.0, 31), partners = conditional_on(R, PARTNERS, 3.0, 33), neighbours = conditional_on(R, CONSECUTIVE, 0.5, 35),
+               triplets = conditional_on(R, TRIPLETS, 4.0, 34), fair = conditional_on(R, FOLLOWERS, 0.0, 32);
+    std::printf("    log score vs fair: planted followers: follower %+.2f, combined %+.2f; partners: pair together %+.2f, combined %+.2f;"
+                " neighbours: distance together %+.2f, combined %+.2f; triplets: triplet together %+.2f, combined %+.2f; fair draws: worst rule %+.2f, combined %+.2f\n",
+                followers[C_FOLLOWER], followers[CRULES], partners[C_PAIR], partners[CRULES], neighbours[C_PAIR_DISTANCE], neighbours[CRULES],
+                triplets[C_TRIPLET], triplets[CRULES], *std::min_element(fair.begin(), fair.begin() + CRULES), fair[CRULES]);
+    CHECK(followers[C_FOLLOWER] > 5 && followers[CRULES] > 3);
+    CHECK(partners[C_PAIR] > 5 && partners[CRULES] > 3);                   // the same round: planted pairs, found by their rule of ties,
+    CHECK(neighbours[C_PAIR_DISTANCE] > 5 && neighbours[CRULES] > 3);      // planted consecutive numbers by theirs,
+    CHECK(triplets[C_TRIPLET] > 5 && triplets[CRULES] > 3);                // and planted triplets
     CHECK(fair[CRULES] > -1);  // the learned combination stays near fair when nothing is there (naive Bayes: about -80)
     for (int e = 0; e < CRULES; e++) CHECK(fair[e] > -5);  // and so does every rule (a point estimate of the strength: down to -10)
 }
@@ -187,7 +214,7 @@ int main(int argc, char** argv) {
     const std::vector<std::tuple<const char*, Test, std::string>> tests = {
         {"dates_and_exact_tests", dates_and_exact_tests, ""},
         {"sources_are_read_as_the_csv_has_them", sources_are_read_as_the_csv_has_them, csv},
-        {"conditional_finds_planted_followers_and_not_fair_ones", conditional_finds_planted_followers_and_not_fair_ones, ""},
+        {"conditional_finds_planted_events_and_not_fair_ones", conditional_finds_planted_events_and_not_fair_ones, ""},
         {"lock_free_threads_match_one_core", lock_free_threads_match_one_core, ""},
         {"one_fifteen_number_wheel", one_fifteen_number_wheel, results},
         {"reverse_engineering_finds_a_planted_machine_bias", reverse_engineering_finds_a_planted_machine_bias, ""},
