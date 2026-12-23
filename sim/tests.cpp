@@ -69,6 +69,11 @@ static void one_fifteen_number_wheel(const std::vector<Round>& R, const std::str
     CHECK(std::popcount(o.next15) == 15 && w.lines.size() == 15 && std::abs(total({o.next_q.begin(), o.next_q.end()}) - 1) < 1e-4);
     for (Mask l : w.lines) CHECK(std::popcount(l) == 6 && !(l & ~o.next15));
     CHECK(o.next_night == next_draw_date(R.back().date) && weekday(o.next_night) % 3 == 0);  // a Wednesday or a Saturday
+    // the wheel is the conditional rules' most probable 15, and its record is every scored round with the 15 chosen before it
+    CHECK(o.next15 == o.cond.wheel(DAY_NAMES[weekday(o.next_night)]));
+    CHECK(int(o.played.size()) == o.rounds && o.wheel.rounds == o.rounds && o.wheel.hits4 <= o.rounds && o.wheel.line3 <= o.rounds);
+    { int caught = 0, money = 0; for (auto& p : o.played) { caught += std::popcount(p.draw & p.set); money += p.money; CHECK(std::popcount(p.set) == SET); }
+      CHECK(caught == o.wheel.caught && money == o.wheel.money); }
     CHECK(std::abs(sum_of(o.mac, NMAC) - 1) < 1e-4 && std::abs(sum_of(o.alpha, PARTS) - 1) < 1e-4 && std::abs(sum_of(o.radix, EXPERTS) - 1) < 1e-4);
     // conditional probability, a part of the mixture: its experts weighted by their predictions, each rule's strength a distribution
     CHECK(std::abs(sum_of(o.cond_w, CEXPERTS) - 1) < 1e-4);
@@ -97,6 +102,26 @@ static void reverse_engineering_finds_a_planted_machine_bias(const std::vector<R
     const ReverseResult rr = reverse_test(R, 20, 99, be);
     CHECK(rr.nulls == 20);
     for (int h = 0; h < NHYP; h++) CHECK(rr.p[h] > 0 && rr.p[h] <= 1);
+}
+
+// The wheel on the real schedule with fair draws, except that six numbers come out twice as often in the last 150
+// rounds: its 15 for the next night hold at least five of them (recent rounds weigh more)
+static void the_wheel_follows_numbers_drawn_more_of_late(const std::vector<Round>& real, const std::string&) {
+    std::vector<Round> R = real; const Mask six = Mask(1) << 4 | Mask(1) << 17 | Mask(1) << 23 | Mask(1) << 31 | Mask(1) << 40 | Mask(1) << 52;
+    for (size_t t = 0; t < R.size(); t++) {
+        Rng r{stream(41, t)}; Mask got = 0; const double up = t + 150 >= R.size() ? 2 : 1;
+        for (int k = 0; k < PICK; k++) {
+            double w[POOL], tot = 0; for (int i = 0; i < POOL; i++) tot += w[i] = got >> i & 1 ? 0 : six >> i & 1 ? up : 1;
+            double u = u53(r) * tot; int i = 0; while (i < POOL - 1 && (u -= w[i]) >= 0) i++;
+            while (got >> i & 1) i--;
+            R[t].order[k] = uint8_t(i); got |= Mask(1) << i;
+        }
+        R[t].draw = got;
+    }
+    Conditional cond; for (size_t t0 = 0; t0 < R.size();) { size_t t1 = t0 + 1; while (t1 < R.size() && R[t1].date == R[t0].date) t1++; cond.learn(R, int(t0), int(t1)); t0 = t1; }
+    const Mask w = cond.wheel(DAY_NAMES[weekday(next_draw_date(R.back().date))]);
+    std::printf("    of the six, the wheel holds %d\n", std::popcount(w & six));
+    CHECK(std::popcount(w) == SET && std::popcount(w & six) >= 5);
 }
 
 // The conditional part on its own, walk-forward over the real schedule, on draws with a planted event made 1 + d times
@@ -215,6 +240,7 @@ int main(int argc, char** argv) {
         {"dates_and_exact_tests", dates_and_exact_tests, ""},
         {"sources_are_read_as_the_csv_has_them", sources_are_read_as_the_csv_has_them, csv},
         {"conditional_finds_planted_events_and_not_fair_ones", conditional_finds_planted_events_and_not_fair_ones, ""},
+        {"the_wheel_follows_numbers_drawn_more_of_late", the_wheel_follows_numbers_drawn_more_of_late, ""},
         {"lock_free_threads_match_one_core", lock_free_threads_match_one_core, ""},
         {"one_fifteen_number_wheel", one_fifteen_number_wheel, results},
         {"reverse_engineering_finds_a_planted_machine_bias", reverse_engineering_finds_a_planted_machine_bias, ""},

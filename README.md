@@ -1,8 +1,9 @@
 # lotto
 
-One 15-number wheel for the UK Lotto (6 from 59), chosen by a particle filter, neural networks, radix digits, a
-reverse-engineered machine and conditional probability, learned from every real draw and scored walk-forward against
-chance. The report is published at https://svr-net.github.io/lotto/.
+One 15-number wheel for the UK Lotto (6 from 59): the 15 numbers the conditional rules make most probable, every
+event before the night counted in full and recent rounds weighing more, beside the forecasts of a particle filter,
+neural networks, radix digits and a reverse-engineered machine, all learned from every real draw and scored
+walk-forward. The report is published at https://svr-net.github.io/lotto/.
 
 Everything is C++: the pipeline, the fetcher, the run's check, the report and the tests.
 
@@ -37,8 +38,9 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
     on its own, walk-forward, by a Laplace step on every real order. Scores, simulated draws and the networks'
     training all go through it.
     The mixture of the six, at equal prior weight and reweighted by every real draw, chooses the 15 numbers most
-    likely to hold 4+ of the six; they are laid out as a "3 if 4" wheel (15 lines, a 3-match line whenever 4 of the
-    six are among the 15). Each forecast also states its own chance of 4+ for its 15, given what it knew before the
+    likely to hold 4+ of the six. The wheel is the conditional rules' most probable 15 (`Conditional::wheel`, below),
+    laid out as a "3 if 4" wheel (15 lines, a 3-match line whenever 4 of the six are among the 15); its record is
+    every scored round with the 15 it would have chosen before that night. Each forecast also states its own chance of 4+ for its 15, given what it knew before the
     night (Rao-Blackwellised: the first three balls simulated, the last three summed over exactly, about six times
     less noise than counting simulated draws); round by round these stated chances are checked for calibration
     (exact Poisson-binomial) and scored against the exact chance any 15 have (Brier and log score). The same pipeline
@@ -62,8 +64,8 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
     of ties is a machine with ties (`assimilate.hpp`): each ball's chance lifted by the balls already out that round, so
     it changes which sets of six are likely, and the draw map scores, samples and states the chance of 4+ through it
     exactly. Each rule's cells are shrunk towards chance by a Beta prior whose strength is averaged over, not
-    estimated: every strength, and no conditioning at all (nine times as likely a priori as all of them together: a
-    lottery is built to be fair), weighted by the exact likelihood of the rule's cells, so chance patterns leave a rule
+    estimated: every strength, and no conditioning at all (nine times as likely a priori as all of them together),
+    weighted by the exact likelihood of the rule's cells, so chance patterns leave a rule
     near chance (a point estimate of the strength conditioned on chance a third of the time and lost about nine times
     as much on fair draws; even odds for no conditioning, about four times as much). Each rule is
     a forecast of its own; "combined" weighs every rule's log-lift by an exponent learned from the real orders (a
@@ -72,10 +74,17 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
     lift (naive Bayes) loses about 80 nats; this, under one. The rules are weighted by their real predictions, the
     combined log-lift is a network input, and every rule's cells, with exact tests adjusted for multiple comparisons,
     are the report's "Conditional" tab, beside the ball-position and same-night families.
+    The wheel is the 15 numbers the 22 rules before the night make most probable, every event counted in full and
+    recent rounds weighing more: each cell also counts its rounds by recency (a round t rounds back weighs 2^(-t/H),
+    for half-lives H of 13, 26, 52, 104, 208 and 416 rounds), its rate (k + a p) / (n + a) on those weights for
+    smoothings a of 1, 3, 10 and 30; a number's score in a memory adds every rule's log-lift (a rule of the machine,
+    the ball set or the pairing averaged over how often each ran in that memory), and every memory votes with its
+    scores standardised. The 15 highest sums are the wheel.
   - `fetch.cpp`, `sources.hpp`: the fetcher and the two sources' readers (curl and string search).
   - `tests.cpp`: the tests: the pipeline on small budgets, a planted bias found and a fair machine left alone, a
-    planted machine bias reverse-engineered, planted followers, pairs and triplets found by the conditional rules, one core against the
-    lock-free threads, the wheel, the report and the run's check, the sources' readers, the dates and the exact tests.
+    planted machine bias reverse-engineered, planted followers, pairs and triplets found by the conditional rules,
+    numbers drawn more of late found by the wheel, one core against the lock-free threads, the wheel, the report and
+    the run's check, the sources' readers, the dates and the exact tests.
   - `kernel.hpp`, `threads.hpp`, `models.hpp`, `data.hpp`: the fused Monte Carlo kernel (C++ and WGSL), the lock-free
     multi-core backend, the wheel and exact probabilities, the data reader and the draw calendar.
   - `web.cpp`: a thin WebAssembly wrapper the report calls to simulate the wheel on the viewer's device, on the CPU or
