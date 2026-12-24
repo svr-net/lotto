@@ -69,8 +69,9 @@ static void one_fifteen_number_wheel(const std::vector<Round>& R, const std::str
     CHECK(std::popcount(o.next15) == 15 && w.lines.size() == 15 && std::abs(total({o.next_q.begin(), o.next_q.end()}) - 1) < 1e-4);
     for (Mask l : w.lines) CHECK(std::popcount(l) == 6 && !(l & ~o.next15));
     CHECK(o.next_night == next_draw_date(R.back().date) && weekday(o.next_night) % 3 == 0);  // a Wednesday or a Saturday
-    // the wheel is the conditional rules' most probable 15, and its record is every scored round with the 15 chosen before it
-    CHECK(o.next15 == o.cond.wheel(DAY_NAMES[weekday(o.next_night)]));
+    // the wheel's geometry within its bounds, and its record every scored round with the 15 chosen before it
+    CHECK(o.geometry.kappa >= ecga::KLO && o.geometry.kappa <= ecga::KHI && o.geometry.gate > 0 && o.geometry.gate < 1 && std::abs(o.geometry.rho) <= ecga::RHO_MAX);
+    for (double a : o.geometry.alpha) CHECK(a > 0 && std::isfinite(a));
     CHECK(int(o.played.size()) == o.rounds && o.wheel.rounds == o.rounds && o.wheel.hits4 <= o.rounds && o.wheel.line3 <= o.rounds);
     { int caught = 0, money = 0; for (auto& p : o.played) { caught += std::popcount(p.draw & p.set); money += p.money; CHECK(std::popcount(p.set) == SET); }
       CHECK(caught == o.wheel.caught && money == o.wheel.money); }
@@ -104,6 +105,38 @@ static void reverse_engineering_finds_a_planted_machine_bias(const std::vector<R
     for (int h = 0; h < NHYP; h++) CHECK(rr.p[h] > 0 && rr.p[h] <= 1);
 }
 
+// The fused kernel's forward differentials: the gradient of a night's loss (task, dispersion and, with the scores
+// collapsed, the floor; chained back through the 13 quantities) and the pushforward dPhi(v) of every score match
+// central finite differences
+static void forward_differentials_match_finite_differences(const std::vector<Round>& real, const std::string&) {
+    Conditional cond; const int T = 400; cond.learn(real, 0, T);
+    ecga::Enc e; ecga::encode(cond, DAY_NAMES[weekday(real[T].date)], e);
+    ecga::Model m; Rng r{stream(77, 0)};
+    for (double& x : m.th) x += 0.3 * (u53(r) - 0.5);
+    const std::vector<Mask> draws = {real[T].draw}; const double w[3] = {1, 0.7, 30};
+    auto loss = [&](const ecga::Model& mm, std::array<double, ecga::NP>& g) { double L[3]; g.fill(0); mm.night(e, draws, w, g, L); return w[0] * L[0] + w[1] * L[1] + w[2] * L[2]; };
+    double worst = 0; int floors = 0;
+    for (double s1 : {0.0, -7.0}) {  // as learned, and the scores collapsed below the floor
+        ecga::Model mm = m; mm.th[ecga::I_S1] += s1; std::array<double, ecga::NP> g, ga, gb; loss(mm, g);
+        double L[3]; mm.night(e, draws, w, ga, L); floors += L[2] > 0;
+        for (int j = 0; j < ecga::NP; j++) {
+            ecga::Model a = mm, b = mm; a.th[j] += 1e-6; b.th[j] -= 1e-6;
+            const double fd = (loss(a, ga) - loss(b, gb)) / 2e-6; worst = std::max(worst, std::abs(fd - g[j]) / (1e-4 + std::abs(fd)));
+        }
+    }
+    // the tangent: at rho 0 the score is Phi; at rho 0.2 it falls by 0.2 |dPhi(v)|, against moving grade 1 by +-h v
+    m.avg = m.th; m.avg[ecga::I_R] = 0; ecga::Model mr = m; mr.avg[ecga::I_R] = std::atanh(0.2 / ecga::RHO_MAX);
+    std::array<double, POOL> s0, s1; m.scores(e, s0); mr.scores(e, s1); double wt = 0;
+    for (int i = 0; i < POOL; i++) {
+        ecga::Enc ep = e, em = e; for (int k = 0; k < ecga::D; k++) { ep.x[0][i][k] += 1e-6 * e.v[i][k]; em.x[0][i][k] -= 1e-6 * e.v[i][k]; }
+        std::array<double, POOL> sp, sm; m.scores(ep, sp); m.scores(em, sm);
+        const double fd = std::abs((sp[i] - sm[i]) / 2e-6), jet = (s0[i] - s1[i]) / 0.2;  // |dPhi(v)|, by the jet (with its 1e-6 floor)
+        wt = std::max(wt, std::abs(std::sqrt(fd * fd + 1e-6) - jet) / (1e-6 + jet));
+    }
+    std::printf("    worst relative error: gradient %.2e (the floor active in %d of 2), pushforward %.2e\n", worst, floors, wt);
+    CHECK(floors == 1 && worst < 1e-4 && wt < 1e-4);
+}
+
 // The wheel on the real schedule with fair draws, except that six numbers come out half as often again: its 15 for
 // the next night hold at least five of them
 static void the_wheel_follows_numbers_drawn_more_often(const std::vector<Round>& real, const std::string&) {
@@ -118,8 +151,12 @@ static void the_wheel_follows_numbers_drawn_more_often(const std::vector<Round>&
         }
         R[t].draw = got;
     }
-    Conditional cond; for (size_t t0 = 0; t0 < R.size();) { size_t t1 = t0 + 1; while (t1 < R.size() && R[t1].date == R[t0].date) t1++; cond.learn(R, int(t0), int(t1)); t0 = t1; }
-    const Mask w = cond.wheel(DAY_NAMES[weekday(next_draw_date(R.back().date))]);
+    Conditional cond; EcgaWheel geo;
+    for (size_t t0 = 0; t0 < R.size();) {
+        size_t t1 = t0 + 1; while (t1 < R.size() && R[t1].date == R[t0].date) t1++;
+        geo.wheel(cond, DAY_NAMES[weekday(R[t0].date)]); geo.learn(R, int(t0), int(t1)); cond.learn(R, int(t0), int(t1)); t0 = t1;
+    }
+    const Mask w = geo.wheel(cond, DAY_NAMES[weekday(next_draw_date(R.back().date))]);
     std::printf("    of the six, the wheel holds %d\n", std::popcount(w & six));
     CHECK(std::popcount(w) == SET && std::popcount(w & six) >= 5);
 }
@@ -240,6 +277,7 @@ int main(int argc, char** argv) {
         {"dates_and_exact_tests", dates_and_exact_tests, ""},
         {"sources_are_read_as_the_csv_has_them", sources_are_read_as_the_csv_has_them, csv},
         {"conditional_finds_planted_events_and_not_fair_ones", conditional_finds_planted_events_and_not_fair_ones, ""},
+        {"forward_differentials_match_finite_differences", forward_differentials_match_finite_differences, ""},
         {"the_wheel_follows_numbers_drawn_more_often", the_wheel_follows_numbers_drawn_more_often, ""},
         {"lock_free_threads_match_one_core", lock_free_threads_match_one_core, ""},
         {"one_fifteen_number_wheel", one_fifteen_number_wheel, results},

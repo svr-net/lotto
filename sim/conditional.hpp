@@ -54,11 +54,7 @@
 // 59-ball era, this about one. The driver weights the experts by their real predictions (exact log score), and the
 // combined log-lift of every number feeds the networks.
 //
-// The wheel is the 15 numbers the rules before the night make most probable, with no priority: every past round
-// counts the same and every event counts in full. A cell's rate is (k + a p) / (n + a) on its counts, for four
-// smoothings a; a number's score is the sum over the rules of its cells' log-lifts (every lift multiplied in), a rule
-// of the machine, the ball set or the pairing averaged over how often each has run. Every smoothing votes with its
-// scores standardised, and the 15 highest sums are the wheel.
+// The cells' counts are also the wheel's conditional variance encoding (ecga.hpp).
 #pragma once
 #include <cctype>
 #include <map>
@@ -106,9 +102,6 @@ inline std::string num(int i) { return std::to_string(i + 1); }
 constexpr double A_GRID[] = {10, 31.6, 100, 316, 1000, 3160, 1e4, 3.16e4, 1e5, 3.16e5, 1e6};
 constexpr int NA = int(std::size(A_GRID));
 constexpr double NONE_PRIOR = 0.9;
-// The wheel's smoothings (in trials) of a cell's rate towards 6/59
-constexpr double WHEEL_A[] = {1, 3, 10, 30};
-constexpr int NWA = int(std::size(WHEEL_A));
 inline double lbeta(double x, double y) { return std::lgamma(x) + std::lgamma(y) - std::lgamma(x + y); }
 // A cell's log Bayes factor at strength a: the log of its Beta-binomial likelihood over its binomial one at chance p
 inline double cell_lbf(double n, double k, double p, double a) {
@@ -305,7 +298,7 @@ struct Conditional {
     std::vector<Mask> hist;  // every round before the night
     int last[POOL], bonus = -1, recent[POOL] = {}, longc[POOL] = {};
     std::map<std::string, Mask> on_machine, on_set;  // the last draw on each machine, each ball set
-    std::map<std::string, double> runs[XCONTEXTS];  // how often each machine, ball set, pairing has run
+    std::map<std::string, double> runs[XCONTEXTS];  // how often each machine, ball set, pairing has run (the wheel's encoding)
     std::vector<Combination> comb;  // the combination, one per prior scale
     // the night as forecast, from which its orders teach the combination: every number's log-lift under each rule
     // before the night (0 under a rule of ties), every pair's log-lift under each rule of pairs, the triplets'
@@ -488,38 +481,6 @@ struct Conditional {
             for (Mask m = R[t].draw; m; m &= m - 1) { const int i = std::countr_zero(m); last[i] = T; recent[i]++; longc[i]++; }
             bonus = R[t].bonus; on_machine[R[t].machine] = R[t].draw; on_set[R[t].ball_set] = R[t].draw;
         }
-    }
-
-    // The wheel for a night on `day`: the 15 numbers the rules before the night make most probable (the header)
-    Mask wheel(const std::string& day) const {
-        double z[NWA][POOL] = {};
-        for (int r = 0; r < C_TOGETHER; r++) {
-            const int x = cond_context(r);
-            Dist ctx;
-            if (x == X_NONE) ctx[""] = 1; else if (x == X_DAY) ctx[day] = 1;
-            else { double tot = 0; for (auto& [g, w] : runs[x]) tot += w; for (auto& [g, w] : runs[x]) ctx[g] = w / tot; }
-            for (int i = 0; i < POOL; i++) {
-                double s[NWA] = {}, wt = 0;
-                for (auto& [g, pg] : ctx) {
-                    double l[NWA] = {};
-                    each_cell(r, i, g, [&](const std::string& key) {
-                        auto it = cells[r].find(key); const double n = it != cells[r].end() ? it->second.n : 0, k = it != cells[r].end() ? it->second.k : 0;
-                        for (int a = 0; a < NWA; a++) l[a] += std::log((k + WHEEL_A[a] * P) / (n + WHEEL_A[a]) / P);
-                    });
-                    for (int a = 0; a < NWA; a++) s[a] += pg * std::exp(l[a]);
-                    wt += pg;
-                }
-                for (int a = 0; a < NWA; a++) z[a][i] += wt > 0 ? std::log(s[a] / wt) : 0;
-            }
-        }
-        std::array<double, POOL> vote{};
-        for (auto& h : z) {
-            double m = 0, v = 0; for (int i = 0; i < POOL; i++) m += h[i]; m /= POOL;
-            for (int i = 0; i < POOL; i++) v += (h[i] - m) * (h[i] - m);
-            const double sd = std::sqrt(v / POOL) + 1e-12;
-            for (int i = 0; i < POOL; i++) vote[i] += (h[i] - m) / sd;
-        }
-        return top_set(vote, SET);
     }
 
     // ------------------------------------------------------------ the report's tables
