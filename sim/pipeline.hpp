@@ -32,8 +32,8 @@
 //                     simulated draw and network gradient goes through it.
 // Inner loop: each forecast is simulated (thousands of draws of six) to choose its 15 numbers, those most often
 // holding 4+ of the six (hill-climbing by swaps), and, on fresh draws, to state its own chance of 4+. The wheel is
-// the conditional rules' most probable 15 before each night (Conditional::wheel: every event counted in full, recent
-// rounds weighing more), in 15 lines of the "3 if 4" design, at least one line matching 3 whenever 4 of the six are
+// the conditional rules' most probable 15 before each night (Conditional::wheel: every past round counting the same,
+// every event counted in full), in 15 lines of the "3 if 4" design, at least one line matching 3 whenever 4 of the six are
 // among them; its record is every scored round as it would have played it.
 // Scored from --start: the exact log-probability each forecast gave the real set against fair's (sign-flip test),
 // the real rounds with 4+ among its 15 and with a 3+ line, against exact chance; and each forecast's stated chance of
@@ -646,7 +646,7 @@ inline void write_summary(FILE* f, const std::vector<Round>& R, const Outcome& o
         if (p) std::fprintf(f, "%d | %d | £%d |\n", std::popcount(p->draw & p->set), p->best, p->money); else std::fprintf(f, "– | – | – |\n");
     }
     std::fprintf(f, any ? "\n" : "No new draws since the last run.\n\n");
-    std::fprintf(f, "### The wheel for %s\n\n**%s**: %zu lines, £%zu a draw.\nThe 15 numbers the conditional rules make most probable, recent rounds weighing more. Over the backtest's %d rounds: 4+ among them in %d, a 3+ line in %d, £%d in prizes.\n\n",
+    std::fprintf(f, "### The wheel for %s\n\n**%s**: %zu lines, £%zu a draw.\nThe 15 numbers the conditional rules make most probable, every past round counting the same. Over the backtest's %d rounds: 4+ among them in %d, a 3+ line in %d, £%d in prizes.\n\n",
                  o.next_night.c_str(), nums.c_str(), w.lines.size(), 2 * w.lines.size(), o.wheel.rounds, o.wheel.hits4, o.wheel.line3, o.wheel.money);
     std::fprintf(f, "### Backtest, %d rounds from %s\n\n| Forecast | 4+ of 15 | p | Log score vs fair (nats) | Weight |\n|---|---|---|---|---|\n", o.rounds, o.first_night.c_str());
     for (int m = 0; m < MODELS; m++) {

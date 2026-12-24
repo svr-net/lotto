@@ -54,13 +54,11 @@
 // 59-ball era, this about one. The driver weights the experts by their real predictions (exact log score), and the
 // combined log-lift of every number feeds the networks.
 //
-// The wheel is the 15 numbers the rules before the night make most probable, every event counted in full and recent
-// rounds weighing more. Each cell also counts its rounds by recency, a round t rounds back weighing 2^(-t / H), for six
-// half-lives H from 13 rounds (about six weeks) to 416 (about four years); a cell's rate in a memory is (k + a p) /
-// (n + a) on those weights, for four smoothings a. A number's score in a memory is the sum over the rules of its cells'
-// log-lifts (every lift multiplied in); a rule of the machine, the ball set or the pairing averages its lifts over how
-// often each has run in that memory. Every memory (half-life and smoothing) votes with its scores standardised, and
-// the 15 highest sums are the wheel.
+// The wheel is the 15 numbers the rules before the night make most probable, with no priority: every past round
+// counts the same and every event counts in full. A cell's rate is (k + a p) / (n + a) on its counts, for four
+// smoothings a; a number's score is the sum over the rules of its cells' log-lifts (every lift multiplied in), a rule
+// of the machine, the ball set or the pairing averaged over how often each has run. Every smoothing votes with its
+// scores standardised, and the 15 highest sums are the wheel.
 #pragma once
 #include <cctype>
 #include <map>
@@ -108,11 +106,9 @@ inline std::string num(int i) { return std::to_string(i + 1); }
 constexpr double A_GRID[] = {10, 31.6, 100, 316, 1000, 3160, 1e4, 3.16e4, 1e5, 3.16e5, 1e6};
 constexpr int NA = int(std::size(A_GRID));
 constexpr double NONE_PRIOR = 0.9;
-// The wheel's memories: the half-lives (in rounds) its cells count recent rounds by, and the smoothings (in weighted
-// trials) of a cell's rate towards 6/59
-constexpr double WHEEL_H[] = {13, 26, 52, 104, 208, 416};
+// The wheel's smoothings (in trials) of a cell's rate towards 6/59
 constexpr double WHEEL_A[] = {1, 3, 10, 30};
-constexpr int NWH = int(std::size(WHEEL_H)), NWA = int(std::size(WHEEL_A));
+constexpr int NWA = int(std::size(WHEEL_A));
 inline double lbeta(double x, double y) { return std::lgamma(x) + std::lgamma(y) - std::lgamma(x + y); }
 // A cell's log Bayes factor at strength a: the log of its Beta-binomial likelihood over its binomial one at chance p
 inline double cell_lbf(double n, double k, double p, double a) {
@@ -120,7 +116,6 @@ inline double cell_lbf(double n, double k, double p, double a) {
 }
 struct Cell {
     double n = 0, k = 0;  // numbers in it before a round, numbers drawn
-    double nw[NWH] = {}, kw[NWH] = {};  // the same for the wheel, round t weighing 2^(t / H) (read against 2^(T / H) at round T)
     double lbf[NA] = {};  // its log Bayes factor at each strength, as of its last refresh
     bool dirty = false;
     void refresh(double p, double* total) {  // keeps a rule's total log Bayes factor per strength in step
@@ -310,7 +305,7 @@ struct Conditional {
     std::vector<Mask> hist;  // every round before the night
     int last[POOL], bonus = -1, recent[POOL] = {}, longc[POOL] = {};
     std::map<std::string, Mask> on_machine, on_set;  // the last draw on each machine, each ball set
-    std::map<std::string, double> runs[XCONTEXTS][NWH];  // how often each machine, ball set, pairing ran, as the wheel weighs rounds
+    std::map<std::string, double> runs[XCONTEXTS];  // how often each machine, ball set, pairing has run
     std::vector<Combination> comb;  // the combination, one per prior scale
     // the night as forecast, from which its orders teach the combination: every number's log-lift under each rule
     // before the night (0 under a rule of ties), every pair's log-lift under each rule of pairs, the triplets'
@@ -473,13 +468,11 @@ struct Conditional {
         std::vector<Cell*> touched[C_TOGETHER];
         for (int t = t0; t < t1; t++) {
             std::string g[XCONTEXTS]; for (int x = 0; x < XCONTEXTS; x++) g[x] = round_group(x, R[t]);
-            double w[NWH]; for (int h = 0; h < NWH; h++) w[h] = std::exp2((int(hist.size()) + t - t0) / WHEEL_H[h]);  // < 2^1000 for 13,000 rounds
-            for (int x = X_MACHINE; x < XCONTEXTS; x++) for (int h = 0; h < NWH; h++) runs[x][h][g[x]] += w[h];
+            for (int x = X_MACHINE; x < XCONTEXTS; x++) runs[x][g[x]] += 1;
             for (int r = 0; r < C_TOGETHER; r++) for (int i = 0; i < POOL; i++) {
                 const double d = R[t].draw >> i & 1;
                 each_cell(r, i, g[cond_context(r)], [&](const std::string& key) {
                     Cell& c = cells[r][key]; c.n += 1; c.k += d;
-                    for (int h = 0; h < NWH; h++) { c.nw[h] += w[h]; c.kw[h] += w[h] * d; }
                     if (!c.dirty) { c.dirty = true; touched[r].push_back(&c); }
                 });
             }
@@ -499,33 +492,28 @@ struct Conditional {
 
     // The wheel for a night on `day`: the 15 numbers the rules before the night make most probable (the header)
     Mask wheel(const std::string& day) const {
-        static thread_local double z[NWA][NWH][POOL];
-        double S[NWH]; for (int h = 0; h < NWH; h++) S[h] = std::exp2(int(hist.size()) / WHEEL_H[h]);
-        for (auto& a : z) for (auto& h : a) std::fill(h, h + POOL, 0.0);
+        double z[NWA][POOL] = {};
         for (int r = 0; r < C_TOGETHER; r++) {
             const int x = cond_context(r);
-            for (int h = 0; h < NWH; h++) {
-                Dist ctx;
-                if (x == X_NONE) ctx[""] = 1; else if (x == X_DAY) ctx[day] = 1;
-                else { double tot = 0; for (auto& [g, w] : runs[x][h]) tot += w; for (auto& [g, w] : runs[x][h]) ctx[g] = w / tot; }
-                for (int i = 0; i < POOL; i++) {
-                    double s[NWA] = {}, wt = 0;
-                    for (auto& [g, pg] : ctx) {
-                        double l[NWA] = {};
-                        each_cell(r, i, g, [&](const std::string& key) {
-                            auto it = cells[r].find(key); double n = 0, k = 0;
-                            if (it != cells[r].end()) { n = it->second.nw[h] / S[h]; k = it->second.kw[h] / S[h]; }
-                            for (int a = 0; a < NWA; a++) l[a] += std::log((k + WHEEL_A[a] * P) / (n + WHEEL_A[a]) / P);
-                        });
-                        for (int a = 0; a < NWA; a++) s[a] += pg * std::exp(l[a]);
-                        wt += pg;
-                    }
-                    for (int a = 0; a < NWA; a++) z[a][h][i] += wt > 0 ? std::log(s[a] / wt) : 0;
+            Dist ctx;
+            if (x == X_NONE) ctx[""] = 1; else if (x == X_DAY) ctx[day] = 1;
+            else { double tot = 0; for (auto& [g, w] : runs[x]) tot += w; for (auto& [g, w] : runs[x]) ctx[g] = w / tot; }
+            for (int i = 0; i < POOL; i++) {
+                double s[NWA] = {}, wt = 0;
+                for (auto& [g, pg] : ctx) {
+                    double l[NWA] = {};
+                    each_cell(r, i, g, [&](const std::string& key) {
+                        auto it = cells[r].find(key); const double n = it != cells[r].end() ? it->second.n : 0, k = it != cells[r].end() ? it->second.k : 0;
+                        for (int a = 0; a < NWA; a++) l[a] += std::log((k + WHEEL_A[a] * P) / (n + WHEEL_A[a]) / P);
+                    });
+                    for (int a = 0; a < NWA; a++) s[a] += pg * std::exp(l[a]);
+                    wt += pg;
                 }
+                for (int a = 0; a < NWA; a++) z[a][i] += wt > 0 ? std::log(s[a] / wt) : 0;
             }
         }
         std::array<double, POOL> vote{};
-        for (auto& a : z) for (auto& h : a) {
+        for (auto& h : z) {
             double m = 0, v = 0; for (int i = 0; i < POOL; i++) m += h[i]; m /= POOL;
             for (int i = 0; i < POOL; i++) v += (h[i] - m) * (h[i] - m);
             const double sd = std::sqrt(v / POOL) + 1e-12;
