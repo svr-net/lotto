@@ -126,5 +126,3 @@ pipeline, which checks itself, and runs the tests. It then commits the data and 
 the report. Each run's page in the Actions tab summarises the night: the new draws, how the wheel did on them and the
 next wheel. A failed run commits nothing, and GitHub emails the failure. To run it by hand, use "Run workflow" in the
 Actions tab; tick "force" to rerun without new draws.
-
-Every line of six numbers has the same chance of winning. Nothing here changes that.
