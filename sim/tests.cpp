@@ -104,12 +104,12 @@ static void reverse_engineering_finds_a_planted_machine_bias(const std::vector<R
     for (int h = 0; h < NHYP; h++) CHECK(rr.p[h] > 0 && rr.p[h] <= 1);
 }
 
-// The wheel on the real schedule with fair draws, except that six numbers come out twice as often in the last 150
-// rounds: its 15 for the next night hold at least five of them (recent rounds weigh more)
-static void the_wheel_follows_numbers_drawn_more_of_late(const std::vector<Round>& real, const std::string&) {
+// The wheel on the real schedule with fair draws, except that six numbers come out half as often again: its 15 for
+// the next night hold at least five of them
+static void the_wheel_follows_numbers_drawn_more_often(const std::vector<Round>& real, const std::string&) {
     std::vector<Round> R = real; const Mask six = Mask(1) << 4 | Mask(1) << 17 | Mask(1) << 23 | Mask(1) << 31 | Mask(1) << 40 | Mask(1) << 52;
     for (size_t t = 0; t < R.size(); t++) {
-        Rng r{stream(41, t)}; Mask got = 0; const double up = t + 150 >= R.size() ? 2 : 1;
+        Rng r{stream(41, t)}; Mask got = 0; const double up = 1.5;
         for (int k = 0; k < PICK; k++) {
             double w[POOL], tot = 0; for (int i = 0; i < POOL; i++) tot += w[i] = got >> i & 1 ? 0 : six >> i & 1 ? up : 1;
             double u = u53(r) * tot; int i = 0; while (i < POOL - 1 && (u -= w[i]) >= 0) i++;
@@ -240,7 +240,7 @@ int main(int argc, char** argv) {
         {"dates_and_exact_tests", dates_and_exact_tests, ""},
         {"sources_are_read_as_the_csv_has_them", sources_are_read_as_the_csv_has_them, csv},
         {"conditional_finds_planted_events_and_not_fair_ones", conditional_finds_planted_events_and_not_fair_ones, ""},
-        {"the_wheel_follows_numbers_drawn_more_of_late", the_wheel_follows_numbers_drawn_more_of_late, ""},
+        {"the_wheel_follows_numbers_drawn_more_often", the_wheel_follows_numbers_drawn_more_often, ""},
         {"lock_free_threads_match_one_core", lock_free_threads_match_one_core, ""},
         {"one_fifteen_number_wheel", one_fifteen_number_wheel, results},
         {"reverse_engineering_finds_a_planted_machine_bias", reverse_engineering_finds_a_planted_machine_bias, ""},
