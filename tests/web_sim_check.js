@@ -1,7 +1,7 @@
 // The report in headless Chromium, served as pages.yml assembles the site from results/ (report.html as index.html,
 // results/*.json and results/exports/* under data/): no page errors; the simulator's WebAssembly (run_cpu) and WebGPU
 // (SwiftShader) fill the same histograms word for word, and its button fills the table; the Conditional tab shows
-// every rule, a rule's cells when one is picked, and the families. Exits 1 if a check fails.
+// every rule, a rule's cells when one is picked (a rule of ties too), and the families. Exits 1 if a check fails.
 //
 //   node tests/web_sim_check.js
 const http = require("http"), fs = require("fs"), path = require("path");
@@ -66,12 +66,14 @@ server.listen(0, "127.0.0.1", async () => {
       pick.value = [...pick.options].find((o) => o.value !== pick.value).value; pick.dispatchEvent(new Event("change"));
       return { visible: $("#cond-section").offsetParent !== null, rules: rows("#cond-rules"), expected: Object.keys(D.assimilation.real.conditional.rules).length,
                cells: rows("#cond-cells"), changed: $("#cond-cells tbody").textContent !== first, families: rows("#cond-family"),
-               model: $("#cond-model").textContent.length };
+               model: $("#cond-model").textContent.length,
+               tie: (pick.value = "triplet together", pick.dispatchEvent(new Event("change")), [rows("#cond-cells"), $("#cond-cells thead").textContent]) };
     });
     check(C.visible, "the Conditional tab does not show");
     check(C.rules === C.expected, `${C.rules} rules in the table, not ${C.expected}`);
     check(C.cells > 0 && C.changed, "picking a rule does not show its cells");
-    check(C.families === 3, `${C.families} families, not 3`);
+    check(C.tie[0] > 0 && C.tie[1].includes("Triplets × rounds"), "picking a rule of ties does not show its cells");
+    check(C.families === 2, `${C.families} families, not 2`);
     check(C.model > 0, "no text on the conditional part in the model");
     check(errors.length === 0, "page errors: " + errors.join("; "));
     console.log(JSON.stringify({ runs: runs.map((r) => ({ weighted: r.weighted, gpu: r.gpu !== null, differing: r.differing })), table, conditional: C }));

@@ -9,6 +9,7 @@
 // depend on the backend or the number of threads.
 #pragma once
 #include <cmath>
+#include <memory>
 #include <numeric>
 
 #include "data.hpp"
@@ -145,14 +146,36 @@ inline double weighted_quantile(std::vector<std::pair<double, double>> vw, doubl
 }
 
 // ---------------------------------------------------------------- predictive mixtures
-// A forecast as a mixture of Plackett-Luce machines: component c has weight w[c] and ball probabilities q[c].
+// A machine's ties: how the balls already out in a round change the next ball's chance. The next ball is drawn in
+// proportion to its probability (as the draw map powers it) times e^t(j, out), where t adds a log-lift for every ball
+// i already out (the pair i, j) and one for every two of them (the triplet). A triplet's log-lift depends only on its
+// class, a small number (the count of rounds that drew it). Read-only, shared by every machine that carries them.
+struct Ties {
+    std::vector<double> epair = std::vector<double>(size_t(POOL) * POOL, 1.0);  // e^ the pair's log-lift, both orders
+    std::shared_ptr<const std::vector<uint8_t>> tclass;  // each triplet's class at (i * POOL + j) * POOL + k, any order; null: no triplets
+    std::vector<double> etrip;                           // e^ the log-lift of each triplet class
+    // the factor ball i's coming out puts on ball j, the balls `before` already out
+    double factor(int i, Mask before, int j) const {
+        double f = epair[size_t(i) * POOL + j];
+        if (tclass) for (Mask m = before; m; m &= m - 1) f *= etrip[(*tclass)[(size_t(i) * POOL + std::countr_zero(m)) * POOL + j]];
+        return f;
+    }
+};
+// A forecast as a mixture of Plackett-Luce machines: component c has weight w[c], ball probabilities q[c] and (where
+// ties[c] is set) ties.
 struct Mixture {
     std::vector<double> w; std::vector<double> q;  // q: components x POOL
+    std::vector<std::shared_ptr<const Ties>> ties;  // per component, or empty: no machine has ties
     int size() const { return int(w.size()); }
     const double* at(int c) const { return &q[size_t(c) * POOL]; }
-    static Mixture single(const double* p) { Mixture m; m.w = {1}; m.q.assign(p, p + POOL); return m; }
+    const Ties* tie(int c) const { return size_t(c) < ties.size() ? ties[c].get() : nullptr; }
+    static Mixture single(const double* p, std::shared_ptr<const Ties> t = nullptr) { Mixture m; m.w = {1}; m.q.assign(p, p + POOL); if (t) m.ties = {t}; return m; }
     static Mixture fair() { double u[POOL]; std::fill(u, u + POOL, 1.0 / POOL); return single(u); }
-    void add(const Mixture& o, double scale) { for (int c = 0; c < o.size(); c++) w.push_back(scale * o.w[c]); q.insert(q.end(), o.q.begin(), o.q.end()); }
+    void add(const Mixture& o, double scale) {
+        if (!o.ties.empty() || !ties.empty()) { ties.resize(w.size()); ties.insert(ties.end(), o.ties.begin(), o.ties.end()); ties.resize(w.size() + o.size()); }
+        for (int c = 0; c < o.size(); c++) w.push_back(scale * o.w[c]);
+        q.insert(q.end(), o.q.begin(), o.q.end());
+    }
     std::array<double, POOL> marginal() const {  // weighted mean ball probabilities
         std::array<double, POOL> m{}; for (int c = 0; c < size(); c++) for (int i = 0; i < POOL; i++) m[i] += w[c] * q[size_t(c) * POOL + i];
         return m;

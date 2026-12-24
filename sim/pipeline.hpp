@@ -1,5 +1,5 @@
-// The one 15-number wheel: radix digits, a reverse-engineered machine and a neural network over a particle filter,
-// reset to every real draw.
+// The one 15-number wheel: the 15 numbers the conditional rules make most probable, beside the forecasts of radix
+// digits, a reverse-engineered machine and a neural network over a particle filter, reset to every real draw.
 //
 // Every real draw night of the 59-ball era, forecasts are made from the real draws before it only; after it, every
 // round that night resets them. Nothing is set by hand to lean the result: each part is learned walk-forward.
@@ -17,19 +17,24 @@
 //   reverse-engineered machine   the physical hypotheses of reverse.hpp that forecast sets (a bias per machine, per
 //                     ball set, per pairing; repeats, neighbours, final digits of the last round), each learned on every
 //                     real draw, the machine and set of the coming night forecast from the schedule, weighted the same way;
-//   conditional       P(a number is drawn | an event before the night) for 20 events (conditional.hpp): the number, its
-//                     repeats, gaps, counts, neighbours, digits, the last round's bonus, odd and low counts, followers,
-//                     the weekday, the machine, the ball set and what they last drew; learned on every real round, each
-//                     rule shrunk by empirical Bayes; every rule and their learned combination an expert, weighted the
-//                     same way; also a network input;
+//   conditional       25 rules of conditional probability (conditional.hpp): P(a number is drawn | an event before the
+//                     night) for 22 events (the number, its repeats, gaps, counts, distances, digits, the last round's
+//                     bonus, odd and low counts, followers of a number or a pair, the weekday, the machine, the ball set
+//                     and what they last drew) and 3 rules of ties, which pairs and triplets come out together in the
+//                     same round (every pair, every triplet, and pairs by distance), each a machine whose balls lift
+//                     the next ball's chance; learned on every real round, each rule shrunk towards
+//                     chance by averaging over its prior strength; every rule and their learned combination an expert,
+//                     weighted the same way; also a network input;
 //   mixture           fair, filter, network, radix, machine and conditional at equal prior weight, then weighted by their
 //                     real predictions.
 //   draw map          every forecast is a distribution over machines; how a machine becomes a draw is mapped separately
 //                     (drawmap.hpp), a power per position of the order learned on the real orders, and every score,
 //                     simulated draw and network gradient goes through it.
 // Inner loop: each forecast is simulated (thousands of draws of six) to choose its 15 numbers, those most often
-// holding 4+ of the six (hill-climbing by swaps), and, on fresh draws, to state its own chance of 4+. The mixture's
-// 15 are the wheel: 15 lines of the "3 if 4" design, at least one line matching 3 whenever 4 of the six are among them.
+// holding 4+ of the six (hill-climbing by swaps), and, on fresh draws, to state its own chance of 4+. The wheel is
+// the conditional rules' most probable 15 before each night (Conditional::wheel: every event counted in full, recent
+// rounds weighing more), in 15 lines of the "3 if 4" design, at least one line matching 3 whenever 4 of the six are
+// among them; its record is every scored round as it would have played it.
 // Scored from --start: the exact log-probability each forecast gave the real set against fair's (sign-flip test),
 // the real rounds with 4+ among its 15 and with a 3+ line, against exact chance; and each forecast's stated chance of
 // 4+ for its 15 (Rao-Blackwellised: the first three balls simulated, the last three summed exactly), round by round:
@@ -112,7 +117,8 @@ struct Played {  // one real round as the wheel played it: chosen before the nig
     std::string date; std::string machine, ball_set; Mask draw, set; int lines3 = 0, best = 0, money = 0, slot = 0;
 };
 struct Outcome {
-    std::vector<Played> played;  // the mixture's wheel on every scored round
+    std::vector<Played> played;  // the wheel on every scored round
+    struct { int rounds = 0, caught = 0, hits4 = 0, line3 = 0, money = 0; } wheel;  // its totals over them
     Tally t[MODELS];
     double tau_q[3] = {}, memory_q[3] = {}, log_ev_vs_fair = 0; int resamples = 0;
     double alpha[PARTS] = {}, nets[NETS] = {}, radix[EXPERTS] = {}, mac[NMAC] = {}, cond_w[CEXPERTS] = {}, nudge_rms = 0, spread_rms = 0;
@@ -123,7 +129,7 @@ struct Outcome {
     Tally ct[CEXPERTS];            // each conditional expert walk-forward: its log score against fair, its top 15's 4+ rounds
     double cond_on[CRULES] = {};   // each rule's chance that its cells differ, summed over the scored nights
     int rounds = 0, nights = 0; std::string first_night, last_night;
-    Mask next15 = 0; double next_forecast4 = 0, next_forecast4_se = 0; std::string next_night; std::array<double, POOL> next_q{};
+    Mask next15 = 0; std::string next_night; std::array<double, POOL> next_q{};  // the next wheel; the mixture's ball probabilities then
 };
 
 // raw features of every number from the draws before round t0 (Mlp::F per number); scaled later by running statistics
@@ -216,15 +222,16 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         Dist cctx[XCONTEXTS]; cctx[X_DAY][DAY_NAMES[weekday(night)]] = 1;
         constexpr int CX[PAIR + 1] = {X_MACHINE, X_SET, X_PAIRING};
         for (int h = 0; h <= PAIR; h++) for (int sl = 0; sl < slots; sl++) for (auto& [k, pk] : ctx[h].predict(prev[h], sl)) cctx[CX[h]][k] += pk / slots;
-        std::vector<double> cq, cv; double cfeat[POOL], cdiffer[CRULES];
-        cond.forecast(cctx, cq, cfeat, cdiffer, cv);
+        std::vector<Mixture> cexp; std::vector<double> cv; double cfeat[POOL], cdiffer[CRULES];
+        cond.forecast(cctx, cexp, cfeat, cdiffer, cv);
         double wcond[CEXPERTS]; normalise(lw_cond, wcond, CEXPERTS);
+        std::vector<std::array<double, POOL>> cm(CEXPERTS); for (int e = 0; e < CEXPERTS; e++) cm[e] = cexp[e].marginal();
         // the networks' nested Monte Carlo is reset on the conditional distribution: its centre is the filter's
         // log-forecast plus the conditional part's log-lift (its experts by their weights), its spread the filter's
         // uncertainty and the conditional cells' posterior uncertainty together
         double clift[POOL], csd[POOL];
         for (int i = 0; i < POOL; i++) {
-            double q = 0, v = 0; for (int e = 0; e < CEXPERTS; e++) { q += wcond[e] * cq[size_t(e) * POOL + i]; v += wcond[e] * cv[size_t(e) * POOL + i]; }
+            double q = 0, v = 0; for (int e = 0; e < CEXPERTS; e++) { q += wcond[e] * cm[e][i]; v += wcond[e] * cv[size_t(e) * POOL + i]; }
             clift[i] = std::log(POOL * q); csd[i] = std::sqrt(sd[i] * sd[i] + v);
         }
         std::vector<double> raw(POOL * Mlp::F), X; double base[POOL];
@@ -243,15 +250,15 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         // every part's machines in one list, mapped to draws once: fair, filter, networks, radix, machine-aware. all.w holds
         // each machine's weight within its own sub-model (a network, a radix expert, a hypothesis); sub the sub-model's weight
         double alpha[PARTS]; normalise(lw, alpha, PARTS);
-        Mixture all; std::vector<double> sub; int off[PARTS + 1], net_off[NETS + 1], mac_off[NMAC + 1];
+        Mixture all; std::vector<double> sub; int off[PARTS + 1], net_off[NETS + 1], mac_off[NMAC + 1], cond_off[CEXPERTS + 1];
         auto put = [&](const Mixture& m, double w) { all.add(m, 1.0); sub.insert(sub.end(), m.size(), w); };
         off[0] = all.size(); put(fair, 1);
         off[1] = all.size(); put(filt, 1);
         off[2] = all.size(); for (int k = 0; k < NETS; k++) { net_off[k] = all.size(); Mixture one; one.w.assign(knet[k], 1.0 / knet[k]); one.q = qnet[k]; put(one, wnet[k]); }
         net_off[NETS] = off[3] = all.size(); for (int e = 0; e < EXPERTS; e++) put(Mixture::single(&rq[size_t(e) * POOL]), wrad[e]);
         off[4] = all.size(); for (int j = 0; j < NMAC; j++) { mac_off[j] = all.size(); put(mh[j], wmac[j]); }
-        mac_off[NMAC] = off[5] = all.size(); for (int e = 0; e < CEXPERTS; e++) put(Mixture::single(&cq[size_t(e) * POOL]), wcond[e]);
-        off[PARTS] = all.size();
+        mac_off[NMAC] = off[5] = all.size(); for (int e = 0; e < CEXPERTS; e++) { cond_off[e] = all.size(); put(cexp[e], wcond[e]); }
+        cond_off[CEXPERTS] = off[PARTS] = all.size();
         const Mapped M(all, map, be);
         std::vector<double> wm[MODELS];  // each model's weights over the list (zero outside its part); the mixture's over all of it
         for (int m = 0; m < MODELS; m++) wm[m].assign(all.size(), 0.0);
@@ -263,10 +270,9 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             return q;
         };
 
-        if (next) {  // the next draw: the mixture's 15 are the wheel
-            auto draws = M.sample(wm[PARTS], C.samples * 2, stream(ns, 1), be);
-            out.next15 = best_fifteen(draws, top_set(marginal(wm[PARTS]), SET));
-            out.next_forecast4 = M.chance4(wm[PARTS], out.next15, C.samples * 2, stream(ns, 2), be, &out.next_forecast4_se);
+        const Mask wheel15 = cond.wheel(DAY_NAMES[weekday(night)]);  // the conditional rules' most probable 15 tonight
+        if (next) {
+            out.next15 = wheel15;
             out.next_night = night;
             out.next_q = marginal(wm[PARTS]);
             break;
@@ -274,6 +280,15 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         // ---- score the night's real rounds: every machine's exact probability of the set, through the map
         std::vector<std::array<double, PARTS>> lps; std::vector<std::array<double, NETS>> lpn; std::vector<std::array<double, EXPERTS>> lpr; std::vector<std::array<double, NMAC>> lpm; std::vector<std::array<double, CEXPERTS>> lpc;
         std::vector<double> rc(all.size());
+        // each conditional expert's 15 likeliest numbers: by its ball probabilities, or for an expert with ties by how
+        // often each number comes out in its simulated draws
+        Mask cond15[CEXPERTS] = {};
+        if (scored) for (int e = 0; e < CEXPERTS; e++) {
+            if (cexp[e].ties.empty()) { cond15[e] = top_set(cm[e], SET); continue; }
+            std::vector<double> we(all.size(), 0.0); for (int c = cond_off[e]; c < cond_off[e + 1]; c++) we[c] = all.w[c];
+            std::array<double, POOL> seen{}; for (Mask d : M.sample(we, std::max(64, C.samples / 4), stream(ns, 50 + e), be)) for (; d; d &= d - 1) seen[std::countr_zero(d)]++;
+            cond15[e] = top_set(seen, SET);
+        }
         for (int t = t0; t < t1; t++) {
             be.parallel(all.size(), [&](int a, int b) { for (int c = a; c < b; c++) rc[c] = M.set_prob(c, R[t].draw) / fair_p; });
             auto range = [&](int a, int b) { double s = 0; for (int c = a; c < b; c++) s += all.w[c] * rc[c]; return s; };  // a sub-model's P(set) / fair
@@ -285,10 +300,9 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             std::array<double, NMAC> lm; double pm = 0;
             for (int j = 0; j < NMAC; j++) { const double r = range(mac_off[j], mac_off[j + 1]); lm[j] = lg(r); pm += wmac[j] * r; }
             std::array<double, CEXPERTS> lc; double pc = 0;
-            for (int e = 0; e < CEXPERTS; e++) { lc[e] = lg(rc[off[5] + e]); pc += wcond[e] * rc[off[5] + e]; }
-            if (scored) for (int e = 0; e < CEXPERTS; e++) {  // each conditional expert on its own, its 15 its most likely
-                std::array<double, POOL> qe; std::copy_n(&cq[size_t(e) * POOL], POOL, qe.begin());
-                Tally& T = out.ct[e]; T.diff.push_back(lc[e] - fair_lp); T.rounds++; T.hits4 += std::popcount(R[t].draw & top_set(qe, SET)) >= 4;
+            for (int e = 0; e < CEXPERTS; e++) { const double r = range(cond_off[e], cond_off[e + 1]); lc[e] = lg(r); pc += wcond[e] * r; }
+            if (scored) for (int e = 0; e < CEXPERTS; e++) {  // each conditional expert on its own, with its 15
+                Tally& T = out.ct[e]; T.diff.push_back(lc[e] - fair_lp); T.rounds++; T.hits4 += std::popcount(R[t].draw & cond15[e]) >= 4;
             }
             std::array<double, PARTS> lp = {lg(rc[0]), lg(range(off[1], off[2])), lg(pn), lg(pr), lg(pm), lg(pc)};
             double mixp = 0; for (int m = 0; m < PARTS; m++) mixp += alpha[m] * std::exp(lp[m] - fair_lp);
@@ -298,6 +312,14 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         if (scored) {
             if (out.first_night.empty()) out.first_night = R[t0].date;
             out.last_night = R[t0].date; out.nights++; out.rounds += t1 - t0;
+            const Wheel ww = wheel_of(wheel15);  // the wheel, each round as it would have played
+            for (int t = t0; t < t1; t++) {
+                Played pl{R[t].date, R[t].machine, R[t].ball_set, R[t].draw, wheel15, 0, 0, 0, t - t0};
+                for (Mask l : ww.lines) { const int k = std::popcount(R[t].draw & l); pl.lines3 += k >= 3; pl.money += PAY[k]; pl.best = std::max(pl.best, k); }
+                const int in = std::popcount(R[t].draw & wheel15);
+                out.wheel.rounds++; out.wheel.caught += in; out.wheel.hits4 += in >= 4; out.wheel.line3 += pl.best >= 3; out.wheel.money += pl.money;
+                out.played.push_back(pl);
+            }
             // every model's 15: its simulated draws (each sample already spread over the cores), then the hill climbs,
             // one model per core at once (each climb is serial; the result is the same as one after another)
             Mask sets[MODELS];
@@ -316,11 +338,6 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
                     T.rounds++; T.hits4 += hit; T.f4.push_back(f4); T.y4.push_back(hit);
                     int best = 0; for (Mask l : w.lines) best = std::max(best, std::popcount(R[t].draw & l));
                     T.line3 += best >= 3;
-                    if (m == MODELS - 1) {
-                        Played pl{R[t].date, R[t].machine, R[t].ball_set, R[t].draw, set, 0, best, 0, t - t0};
-                        for (Mask l : w.lines) { int k = std::popcount(R[t].draw & l); pl.lines3 += k >= 3; pl.money += PAY[k]; }
-                        out.played.push_back(pl);
-                    }
                 }
             }
             rms_sum += rms; spread_sum += spread; rms_n++;
@@ -380,9 +397,9 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
 
 // ---------------------------------------------------------------- reporting
 inline std::string mask_json(Mask m) { std::string s = "["; for (int i = 0; i < POOL; i++) if (m >> i & 1) s += (s.size() > 1 ? ", " : "") + std::to_string(i + 1); return s + "]"; }
-// The conditional part: per expert its weight, its walk-forward log score against fair and its top 15's 4+ rounds; per
-// rule its empirical Bayes prior strength (1e12: its cells vary no more than chance, no conditioning), the share of
-// nights it conditioned, its exponent in the combination and, with the real draws (R), its cells and the family tests
+// The conditional part: per expert its weight, its walk-forward log score against fair and its 15's 4+ rounds; per
+// rule the chance its cells differ from chance (now, and averaged over the scored nights), its typical strength if they
+// do, its exponent in the combination and, with the real draws (R), its cells and the family tests
 inline void write_conditional(FILE* f, const Outcome& o, double p4, const char* ind, const std::vector<Round>* R) {
     double em[CRULES], es[CRULES]; const double scale = o.cond.exponents(em, es);
     std::fprintf(f, "%s\"conditional\": {\"combination_scale\": %.4f, \"rules\": {\n", ind, scale);
@@ -424,6 +441,7 @@ inline void write_outcome(FILE* f, const Outcome& o, double p4, double p3, const
     for (int h = 0; h <= PAIR; h++) std::fprintf(f, "%s\"%s\": {\"log_score\": %.4f, \"hit_rate\": %.4f}", h ? ", " : "", HYP_NAMES[h], o.ctx_n ? o.ctx_logp[h] / o.ctx_n : 0, o.ctx_n ? o.ctx_hits[h] / o.ctx_n : 0);
     std::fprintf(f, "}},\n");
     write_conditional(f, o, p4, ind, R);
+    std::fprintf(f, ",\n%s\"wheel\": {\"rounds\": %d, \"caught\": %d, \"hits4\": %d, \"line3\": %d, \"prizes\": %d}", ind, o.wheel.rounds, o.wheel.caught, o.wheel.hits4, o.wheel.line3, o.wheel.money);
     std::fprintf(f, ",\n%s\"mixture_weights\": {", ind);
     for (int m = 0; m < PARTS; m++) std::fprintf(f, "%s\"%s\": %.6f", m ? ", " : "", MODEL_NAMES[m], o.alpha[m]);
     std::fprintf(f, "},\n%s\"models\": {\n", ind);
@@ -451,6 +469,8 @@ inline void print_outcome(const char* label, const Outcome& o, double p4, double
     std::printf("\n");
     std::printf("  draw map beta by position:"); for (int k = 0; k < PICK; k++) std::printf(" %.3f", std::exp(o.map_m[k]));
     std::printf("; networks: nudge rms %.4f, spread rms %.4f, machines per forecast %.1f, per training round %.1f (%.1f%% at the cap)\n", o.nudge_rms, o.spread_rms, o.k_forecast, o.k_train, 100 * o.train_at_kmax);
+    std::printf("  wheel (the conditional rules' most probable 15): drawn numbers among them %d, 4+ %d rounds, 3+ line %d rounds, prizes £%d over %d rounds\n",
+                o.wheel.caught, o.wheel.hits4, o.wheel.line3, o.wheel.money, o.wheel.rounds);
     if (o.ctx_n) std::printf("  schedule forecast hit rate: machine %.1f%%, ball set %.1f%%, pair %.1f%%\n", 100 * o.ctx_hits[0] / o.ctx_n, 100 * o.ctx_hits[1] / o.ctx_n, 100 * o.ctx_hits[2] / o.ctx_n);
     std::printf("  %-20s %10s %8s %8s %9s %8s %9s %8s %9s %8s %9s\n", "model", "logLR", "p", "4+ rate", "(chance)", "p", "3+ line", "p", "own 4+", "calib p", "event LS");
     for (int m = 0; m < MODELS; m++) {
@@ -549,8 +569,7 @@ inline void write_results(FILE* f, const Config& C, const char* backend, const s
             first = false;
         }
         std::fprintf(f, "]}");
-        std::fprintf(f, ",\n  \"next\": {\"night\": \"%s\", \"numbers\": %s, \"forecast4\": %.5f, \"forecast4_se\": %.5f, \"lines\": [", real->next_night.c_str(), mask_json(real->next15).c_str(),
-                     real->next_forecast4, real->next_forecast4_se);
+        std::fprintf(f, ",\n  \"next\": {\"night\": \"%s\", \"numbers\": %s, \"lines\": [", real->next_night.c_str(), mask_json(real->next15).c_str());
         Wheel nw = wheel_of(real->next15);
         for (size_t l = 0; l < nw.lines.size(); l++) std::fprintf(f, "%s%s", l ? ", " : "", mask_json(nw.lines[l]).c_str());
         std::fprintf(f, "], \"weights\": [");
@@ -627,13 +646,13 @@ inline void write_summary(FILE* f, const std::vector<Round>& R, const Outcome& o
         if (p) std::fprintf(f, "%d | %d | £%d |\n", std::popcount(p->draw & p->set), p->best, p->money); else std::fprintf(f, "– | – | – |\n");
     }
     std::fprintf(f, any ? "\n" : "No new draws since the last run.\n\n");
-    std::fprintf(f, "### The wheel for %s\n\n**%s**: %zu lines, £%zu a draw.\nThe mixture's own chance of 4+ of the six among them: %.2f%% ± %.2f%% (any 15: %.2f%%).\n\n",
-                 o.next_night.c_str(), nums.c_str(), w.lines.size(), 2 * w.lines.size(), 100 * o.next_forecast4, 100 * o.next_forecast4_se, 100 * p4);
+    std::fprintf(f, "### The wheel for %s\n\n**%s**: %zu lines, £%zu a draw.\nThe 15 numbers the conditional rules make most probable, recent rounds weighing more. Over the backtest's %d rounds: 4+ among them in %d, a 3+ line in %d, £%d in prizes.\n\n",
+                 o.next_night.c_str(), nums.c_str(), w.lines.size(), 2 * w.lines.size(), o.wheel.rounds, o.wheel.hits4, o.wheel.line3, o.wheel.money);
     std::fprintf(f, "### Backtest, %d rounds from %s\n\n| Forecast | 4+ of 15 | p | Log score vs fair (nats) | Weight |\n|---|---|---|---|---|\n", o.rounds, o.first_night.c_str());
     for (int m = 0; m < MODELS; m++) {
         const Tally& T = o.t[m]; double s = 0; for (double d : T.diff) s += d;
         char wt[32] = "–"; if (m < PARTS) std::snprintf(wt, sizeof wt, "%.1f%%", 100 * o.alpha[m]);
         std::fprintf(f, "| %s | %.2f%% | %.3f | %+.2f | %s |\n", MODEL_NAMES[m], 100.0 * T.hits4 / T.rounds, binom_sf(T.rounds, T.hits4, p4), s, wt);
     }
-    std::fprintf(f, "\nChance: %.2f%%. Report: https://svr-net.github.io/lotto/\n", 100 * p4);
+    std::fprintf(f, "\nReport: https://svr-net.github.io/lotto/\n");
 }
