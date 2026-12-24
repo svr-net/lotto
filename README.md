@@ -1,7 +1,7 @@
 # lotto
 
-One 15-number wheel for the UK Lotto (6 from 59): the 15 numbers the conditional rules make most probable, every
-event before the night counted in full and every past round counting the same, beside the forecasts of a particle filter,
+One 15-number wheel for the UK Lotto (6 from 59): the conditional rules' means and variances encoded in an elliptic
+conformal geometry and learned walk-forward with forward differentials, beside the forecasts of a particle filter,
 neural networks, radix digits and a reverse-engineered machine, all learned from every real draw and scored
 walk-forward. The report is published at https://svr-net.github.io/lotto/.
 
@@ -38,8 +38,8 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
     on its own, walk-forward, by a Laplace step on every real order. Scores, simulated draws and the networks'
     training all go through it.
     The mixture of the six, at equal prior weight and reweighted by every real draw, chooses the 15 numbers most
-    likely to hold 4+ of the six. The wheel is the conditional rules' most probable 15 (`Conditional::wheel`, below),
-    laid out as a "3 if 4" wheel (15 lines, a 3-match line whenever 4 of the six are among the 15); its record is
+    likely to hold 4+ of the six. The wheel is the 15 that the conditional variance encoding in an elliptic conformal
+    geometry scores highest (`ecga.hpp`, below), laid out as a "3 if 4" wheel (15 lines, a 3-match line whenever 4 of the six are among the 15); its record is
     every scored round with the 15 it would have chosen before that night. Each forecast also states its own chance of 4+ for its 15, given what it knew before the
     night (Rao-Blackwellised: the first three balls simulated, the last three summed over exactly, about six times
     less noise than counting simulated draws); round by round these stated chances are checked for calibration
@@ -74,16 +74,25 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
     lift (naive Bayes) loses about 80 nats; this, under one. The rules are weighted by their real predictions, the
     combined log-lift is a network input, and every rule's cells, with exact tests adjusted for multiple comparisons,
     are the report's "Conditional" tab, beside the ball-position and same-night families.
-    The wheel is the 15 numbers the 22 rules before the night make most probable, with no priority: every past round
-    counts the same and every event counts in full. A cell's rate is (k + a p) / (n + a) on its counts for smoothings
-    a of 1, 3, 10 and 30; a number's score adds every rule's log-lift (a rule of the machine, the ball set or the
-    pairing averaged over how often each has run), and every smoothing votes with its scores standardised. The 15
-    highest sums are the wheel.
+  - `ecga.hpp`, `jet.hpp`: the wheel, adaptive conditional variance encoding in an elliptic conformal geometry.
+    For every rule before the night and every number, the cell's conditional mean and variance of the log rate (exact
+    for its Beta posterior; an unknown machine, ball set or pairing averaged over how often each ran, with the law of
+    total variance). Grade-isolated blocks: grade 1 the means, grade 2 the log variances, grade 3 the mean over its
+    spread (smoothly gated). Each block is mapped conformally onto a sphere of learned curvature kappa in [0.05, 5]; a
+    number's score is minus its elliptic distances to each grade's learned control point, scaled by conformal factors
+    exp(s_k) with grade 1 as reference. The output is the 1-jet (Phi, dPhi(v)), v the number's own conditional
+    standard deviation, and the wheel ranks Phi - rho |dPhi(v)|, rho learned. The loss: the six drawn (softmax), plus
+    conditional dispersion, an anti-collapse floor, grade leakage, anchor norm, gauge and curvature terms with
+    primal-dual multipliers. A fused kernel computes each score as a 1-jet over the 13 quantities it depends on and
+    chains the loss back to the parameters in closed form: scores, loss and gradient in one pass. After each night,
+    two Adam steps on 16 past nights drawn alike from the whole history, anchors and curvature on the slow timescale;
+    four models, their standardised scores summed; the 15 highest are the wheel.
   - `fetch.cpp`, `sources.hpp`: the fetcher and the two sources' readers (curl and string search).
   - `tests.cpp`: the tests: the pipeline on small budgets, a planted bias found and a fair machine left alone, a
     planted machine bias reverse-engineered, planted followers, pairs and triplets found by the conditional rules,
-    numbers drawn more often found by the wheel, one core against the lock-free threads, the wheel, the report and
-    the run's check, the sources' readers, the dates and the exact tests.
+    numbers drawn more often found by the wheel, its forward differentials against finite differences, one core
+    against the lock-free threads, the wheel, the report and the run's check, the sources' readers, the dates and
+    the exact tests.
   - `kernel.hpp`, `threads.hpp`, `models.hpp`, `data.hpp`: the fused Monte Carlo kernel (C++ and WGSL), the lock-free
     multi-core backend, the wheel and exact probabilities, the data reader and the draw calendar.
   - `web.cpp`: a thin WebAssembly wrapper the report calls to simulate the wheel on the viewer's device, on the CPU or

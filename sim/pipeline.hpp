@@ -1,5 +1,6 @@
-// The one 15-number wheel: the 15 numbers the conditional rules make most probable, beside the forecasts of radix
-// digits, a reverse-engineered machine and a neural network over a particle filter, reset to every real draw.
+// The one 15-number wheel: conditional variance encoded in an elliptic conformal geometry and learned walk-forward
+// (ecga.hpp), beside the forecasts of radix digits, a reverse-engineered machine and a neural network over a particle
+// filter, reset to every real draw.
 //
 // Every real draw night of the 59-ball era, forecasts are made from the real draws before it only; after it, every
 // round that night resets them. Nothing is set by hand to lean the result: each part is learned walk-forward.
@@ -32,8 +33,8 @@
 //                     simulated draw and network gradient goes through it.
 // Inner loop: each forecast is simulated (thousands of draws of six) to choose its 15 numbers, those most often
 // holding 4+ of the six (hill-climbing by swaps), and, on fresh draws, to state its own chance of 4+. The wheel is
-// the conditional rules' most probable 15 before each night (Conditional::wheel: every past round counting the same,
-// every event counted in full), in 15 lines of the "3 if 4" design, at least one line matching 3 whenever 4 of the six are
+// the 15 that the conditional variance encoding in an elliptic conformal geometry scores highest before each night
+// (ecga.hpp), in 15 lines of the "3 if 4" design, at least one line matching 3 whenever 4 of the six are
 // among them; its record is every scored round as it would have played it.
 // Scored from --start: the exact log-probability each forecast gave the real set against fair's (sign-flip test),
 // the real rounds with 4+ among its 15 and with a 3+ line, against exact chance; and each forecast's stated chance of
@@ -53,6 +54,7 @@
 #include <memory>
 
 #include "conditional.hpp"
+#include "ecga.hpp"
 #include "nn.hpp"
 #include "radix.hpp"
 #include "reverse.hpp"
@@ -119,6 +121,7 @@ struct Played {  // one real round as the wheel played it: chosen before the nig
 struct Outcome {
     std::vector<Played> played;  // the wheel on every scored round
     struct { int rounds = 0, caught = 0, hits4 = 0, line3 = 0, money = 0; } wheel;  // its totals over them
+    struct { double kappa = 0, alpha[ecga::NK] = {}, gate = 0, rho = 0; } geometry;  // the wheel's learned geometry at the end, over its models
     Tally t[MODELS];
     double tau_q[3] = {}, memory_q[3] = {}, log_ev_vs_fair = 0; int resamples = 0;
     double alpha[PARTS] = {}, nets[NETS] = {}, radix[EXPERTS] = {}, mac[NMAC] = {}, cond_w[CEXPERTS] = {}, nudge_rms = 0, spread_rms = 0;
@@ -179,6 +182,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
     for (int k = 0; k < NETS; k++) { nets.emplace_back(stream(C.seed, 77, k), net_h(k)); nets[k].lr = net_lr(k); nets[k].penalty = net_pen(k); }
     double lw_net[NETS] = {}, lw_rad[EXPERTS] = {}, lw_mac[NMAC] = {}, lw_cond[CEXPERTS] = {}, lw[PARTS] = {};  // equal priors throughout
     Conditional cond;  // P(drawn | condition), learned on every real round
+    EcgaWheel geo;     // the wheel: conditional variance in an elliptic conformal geometry
     std::vector<HypState> hyps; for (int h : MAC) hyps.emplace_back(h);
     std::vector<ContextModel> ctx; for (int h = 0; h <= PAIR; h++) ctx.emplace_back(h);
     std::vector<std::vector<std::string>> prev(PAIR + 1);  // last night's groups, per kind
@@ -270,7 +274,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             return q;
         };
 
-        const Mask wheel15 = cond.wheel(DAY_NAMES[weekday(night)]);  // the conditional rules' most probable 15 tonight
+        const Mask wheel15 = geo.wheel(cond, DAY_NAMES[weekday(night)]);  // the wheel tonight, before its rounds
         if (next) {
             out.next15 = wheel15;
             out.next_night = night;
@@ -355,6 +359,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         for (auto& lm : lpm) for (int j = 0; j < NMAC; j++) lw_mac[j] += lm[j];
         for (auto& lc : lpc) for (int e = 0; e < CEXPERTS; e++) lw_cond[e] += lc[e];
         if (scored) for (int r = 0; r < CRULES; r++) out.cond_on[r] += cdiffer[r];
+        geo.learn(R, t0, t1);
         cond.learn(R, t0, t1);
         std::vector<Order> night_orders; for (int t = t0; t < t1; t++) night_orders.push_back(R[t].order);
         learn_map(map, M, wm[PARTS], night_orders, be);  // the map learns from the mixture's machines, apart from every model
@@ -389,6 +394,9 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
     out.resamples = filter.resamples;
     normalise(lw, out.alpha, PARTS); normalise(lw_net, out.nets, NETS); normalise(lw_rad, out.radix, EXPERTS); normalise(lw_mac, out.mac, NMAC); normalise(lw_cond, out.cond_w, CEXPERTS);
     out.cond = std::move(cond);
+    out.geometry.kappa = geo.mean([](auto& m) { return m.kappa(); }); out.geometry.gate = geo.mean([](auto& m) { return m.gate(); });
+    out.geometry.rho = geo.mean([](auto& m) { return m.rho(); });
+    for (int k = 0; k < ecga::NK; k++) out.geometry.alpha[k] = geo.mean([k](auto& m) { return m.alpha(k); });
     out.nudge_rms = rms_n ? std::sqrt(rms_sum / rms_n) : 0; out.spread_rms = rms_n ? std::sqrt(spread_sum / rms_n) : 0;
     for (int k = 0; k < PICK; k++) { out.map_m[k] = map.m[k]; out.map_sd[k] = std::sqrt(map.v[k]); }
     out.k_forecast = kf_n ? kf_sum / kf_n : 0; out.k_train = kt_n ? kt_sum / kt_n : 0; out.train_at_kmax = kt_n ? kt_max / kt_n : 0;
@@ -442,6 +450,8 @@ inline void write_outcome(FILE* f, const Outcome& o, double p4, double p3, const
     std::fprintf(f, "}},\n");
     write_conditional(f, o, p4, ind, R);
     std::fprintf(f, ",\n%s\"wheel\": {\"rounds\": %d, \"caught\": %d, \"hits4\": %d, \"line3\": %d, \"prizes\": %d}", ind, o.wheel.rounds, o.wheel.caught, o.wheel.hits4, o.wheel.line3, o.wheel.money);
+    std::fprintf(f, ",\n%s\"geometry\": {\"kappa\": %.4f, \"alpha\": [%.4f, %.4f, %.4f], \"gate3\": %.4f, \"rho\": %.4f}", ind, o.geometry.kappa,
+                 o.geometry.alpha[0], o.geometry.alpha[1], o.geometry.alpha[2], o.geometry.gate, o.geometry.rho);
     std::fprintf(f, ",\n%s\"mixture_weights\": {", ind);
     for (int m = 0; m < PARTS; m++) std::fprintf(f, "%s\"%s\": %.6f", m ? ", " : "", MODEL_NAMES[m], o.alpha[m]);
     std::fprintf(f, "},\n%s\"models\": {\n", ind);
@@ -469,8 +479,9 @@ inline void print_outcome(const char* label, const Outcome& o, double p4, double
     std::printf("\n");
     std::printf("  draw map beta by position:"); for (int k = 0; k < PICK; k++) std::printf(" %.3f", std::exp(o.map_m[k]));
     std::printf("; networks: nudge rms %.4f, spread rms %.4f, machines per forecast %.1f, per training round %.1f (%.1f%% at the cap)\n", o.nudge_rms, o.spread_rms, o.k_forecast, o.k_train, 100 * o.train_at_kmax);
-    std::printf("  wheel (the conditional rules' most probable 15): drawn numbers among them %d, 4+ %d rounds, 3+ line %d rounds, prizes £%d over %d rounds\n",
-                o.wheel.caught, o.wheel.hits4, o.wheel.line3, o.wheel.money, o.wheel.rounds);
+    std::printf("  wheel (conditional variance, elliptic conformal): drawn numbers among them %d, 4+ %d rounds, 3+ line %d rounds, prizes £%d over %d rounds;"
+                " kappa %.3f, alpha %.3f %.3f %.3f, gate3 %.3f, rho %+.3f\n", o.wheel.caught, o.wheel.hits4, o.wheel.line3, o.wheel.money, o.wheel.rounds,
+                o.geometry.kappa, o.geometry.alpha[0], o.geometry.alpha[1], o.geometry.alpha[2], o.geometry.gate, o.geometry.rho);
     if (o.ctx_n) std::printf("  schedule forecast hit rate: machine %.1f%%, ball set %.1f%%, pair %.1f%%\n", 100 * o.ctx_hits[0] / o.ctx_n, 100 * o.ctx_hits[1] / o.ctx_n, 100 * o.ctx_hits[2] / o.ctx_n);
     std::printf("  %-20s %10s %8s %8s %9s %8s %9s %8s %9s %8s %9s\n", "model", "logLR", "p", "4+ rate", "(chance)", "p", "3+ line", "p", "own 4+", "calib p", "event LS");
     for (int m = 0; m < MODELS; m++) {
@@ -646,7 +657,7 @@ inline void write_summary(FILE* f, const std::vector<Round>& R, const Outcome& o
         if (p) std::fprintf(f, "%d | %d | £%d |\n", std::popcount(p->draw & p->set), p->best, p->money); else std::fprintf(f, "– | – | – |\n");
     }
     std::fprintf(f, any ? "\n" : "No new draws since the last run.\n\n");
-    std::fprintf(f, "### The wheel for %s\n\n**%s**: %zu lines, £%zu a draw.\nThe 15 numbers the conditional rules make most probable, every past round counting the same. Over the backtest's %d rounds: 4+ among them in %d, a 3+ line in %d, £%d in prizes.\n\n",
+    std::fprintf(f, "### The wheel for %s\n\n**%s**: %zu lines, £%zu a draw.\nThe 15 numbers the conditional variance encoding in an elliptic conformal geometry scores highest. Over the backtest's %d rounds: 4+ among them in %d, a 3+ line in %d, £%d in prizes.\n\n",
                  o.next_night.c_str(), nums.c_str(), w.lines.size(), 2 * w.lines.size(), o.wheel.rounds, o.wheel.hits4, o.wheel.line3, o.wheel.money);
     std::fprintf(f, "### Backtest, %d rounds from %s\n\n| Forecast | 4+ of 15 | p | Log score vs fair (nats) | Weight |\n|---|---|---|---|---|\n", o.rounds, o.first_night.c_str());
     for (int m = 0; m < MODELS; m++) {

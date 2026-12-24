@@ -39,7 +39,7 @@ int main(int argc, char** argv) {
     if (real_on) {
         real = run(R, C, *be, true);
         print_outcome("real draws", real, p4, p3);
-        std::printf("  wheel for %s: %s (the conditional rules' most probable 15)\n", real.next_night.c_str(), mask_json(real.next15).c_str());
+        std::printf("  wheel for %s: %s (conditional variance in an elliptic conformal geometry)\n", real.next_night.c_str(), mask_json(real.next15).c_str());
         std::fflush(stdout);
         if (exports != "none") write_exports(exports, real);
     }
