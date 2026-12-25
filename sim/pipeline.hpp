@@ -274,7 +274,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             return q;
         };
 
-        const Mask wheel15 = geo.wheel(cond, DAY_NAMES[weekday(night)]);  // the wheel tonight, before its rounds
+        const Mask wheel15 = geo.wheel(cond, cctx);  // the wheel tonight, before its rounds, over the forecast of its schedule
         if (next) {
             out.next15 = wheel15;
             out.next_night = night;

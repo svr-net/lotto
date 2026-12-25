@@ -76,17 +76,17 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
     are the report's "Conditional" tab, beside the ball-position and same-night families.
   - `ecga.hpp`, `jet.hpp`: the wheel, adaptive conditional variance encoding in an elliptic conformal geometry.
     For every rule before the night and every number, the cell's conditional mean and variance of the log rate (exact
-    for its Beta posterior; an unknown machine, ball set or pairing averaged over how often each ran, with the law of
-    total variance). Grade-isolated blocks: grade 1 the means, grade 2 the log variances, grade 3 the mean over its
+    for its Beta posterior; the machine, ball set and pairing averaged over the night's schedule forecast, with the law
+    of total variance). Grade-isolated blocks: grade 1 the means, grade 2 the log variances, grade 3 the mean over its
     spread (smoothly gated). Each block is mapped conformally onto a sphere of learned curvature kappa in [0.05, 5]; a
     number's score is minus its elliptic distances to each grade's learned control point, scaled by conformal factors
-    exp(s_k) with grade 1 as reference. The output is the 1-jet (Phi, dPhi(v)), v the number's own conditional
-    standard deviation, and the wheel ranks Phi - rho |dPhi(v)|, rho learned. The loss: the six drawn (softmax), plus
+    exp(s_k) with grade 1 as reference. The output is the 1-jet (Phi, dPhi(v)), v the number's own conditional standard
+    deviation, and the wheel ranks Phi - rho |dPhi(v)|, rho learned. The loss: the six drawn (softmax), plus
     conditional dispersion, an anti-collapse floor, grade leakage, anchor norm, gauge and curvature terms with
     primal-dual multipliers. A fused kernel computes each score as a 1-jet over the 13 quantities it depends on and
-    chains the loss back to the parameters in closed form: scores, loss and gradient in one pass. After each night,
-    two Adam steps on 16 past nights drawn alike from the whole history, anchors and curvature on the slow timescale;
-    four models, their standardised scores summed; the 15 highest are the wheel.
+    chains the loss back to the parameters in closed form: scores, loss and gradient in one pass. After each night, two
+    Adam steps on 16 past nights drawn alike from the whole history, anchors and curvature on the slow timescale; four
+    models, their standardised scores summed; the 15 highest are the wheel.
   - `fetch.cpp`, `sources.hpp`: the fetcher and the two sources' readers (curl and string search).
   - `tests.cpp`: the tests: the pipeline on small budgets, a planted bias found and a fair machine left alone, a
     planted machine bias reverse-engineered, planted followers, pairs and triplets found by the conditional rules,
