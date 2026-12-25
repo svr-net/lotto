@@ -298,7 +298,6 @@ struct Conditional {
     std::vector<Mask> hist;  // every round before the night
     int last[POOL], bonus = -1, recent[POOL] = {}, longc[POOL] = {};
     std::map<std::string, Mask> on_machine, on_set;  // the last draw on each machine, each ball set
-    std::map<std::string, double> runs[XCONTEXTS];  // how often each machine, ball set, pairing has run (the wheel's encoding)
     std::vector<Combination> comb;  // the combination, one per prior scale
     // the night as forecast, from which its orders teach the combination: every number's log-lift under each rule
     // before the night (0 under a rule of ties), every pair's log-lift under each rule of pairs, the triplets'
@@ -461,7 +460,6 @@ struct Conditional {
         std::vector<Cell*> touched[C_TOGETHER];
         for (int t = t0; t < t1; t++) {
             std::string g[XCONTEXTS]; for (int x = 0; x < XCONTEXTS; x++) g[x] = round_group(x, R[t]);
-            for (int x = X_MACHINE; x < XCONTEXTS; x++) runs[x][g[x]] += 1;
             for (int r = 0; r < C_TOGETHER; r++) for (int i = 0; i < POOL; i++) {
                 const double d = R[t].draw >> i & 1;
                 each_cell(r, i, g[cond_context(r)], [&](const std::string& key) {

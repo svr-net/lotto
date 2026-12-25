@@ -2,8 +2,8 @@
 //
 // Encoding (conditional variance): for every rule before the night (conditional.hpp) and every number, the cell's
 // conditional mean and variance of the log rate over 6/59, exact for its Beta(k + 6/59, n - k + 53/59) posterior
-// (digamma and trigamma); where the night's machine, ball set or pairing is not known, averaged over how often each
-// has run, the spread between them added (law of total variance).
+// (digamma and trigamma); a rule of the machine, the ball set or the pairing averaged over the night's schedule
+// forecast (reverse.hpp), the spread between them added (law of total variance).
 // Grade-isolated blocks, one value per rule, standardised over the 59 numbers: grade 1 the conditional means, grade 2
 // the log conditional variances, grade 3 the mean over its spread (smoothly gated by g3 in [0, 1]).
 // Elliptic conformal transport: each block is a point of R^22 mapped conformally (inverse stereographic) onto the
@@ -52,12 +52,12 @@ inline double trigamma(double x) {
 
 struct Enc { double x[NK][POOL][D]; double v[POOL][D]; };  // the grade blocks (standardised, over sqrt D); grade 1's tangent
 
-inline void encode(const Conditional& s, const std::string& day, Enc& e) {
+// cx: the night's weekday and the forecast of its machine, ball set and pairing (each a distribution)
+inline void encode(const Conditional& s, const Dist* cx, Enc& e) {
     static thread_local double mu[D][POOL], var[D][POOL];
     for (int r = 0; r < D; r++) {
         const int x = cond_context(r); Dist ctx;
-        if (x == X_NONE) ctx[""] = 1; else if (x == X_DAY) ctx[day] = 1;
-        else { double tot = 0; for (auto& [g, w] : s.runs[x]) tot += w; for (auto& [g, w] : s.runs[x]) ctx[g] = w / tot; }
+        if (x == X_NONE) ctx[""] = 1; else ctx = cx[x];
         if (ctx.empty()) ctx[""] = 1;
         for (int i = 0; i < POOL; i++) {
             double em = 0, em2 = 0, ev = 0, wt = 0;
@@ -210,8 +210,8 @@ struct EcgaWheel {
     std::unique_ptr<ecga::Enc> tonight = std::make_unique<ecga::Enc>();
     EcgaWheel() { for (int k = 0; k < ecga::MODELS; k++) rng.emplace_back(1000 + k); }
     // tonight's wheel, before its rounds: the 15 highest sums of the models' standardised scores
-    Mask wheel(const Conditional& c, const std::string& day) {
-        ecga::encode(c, day, *tonight);
+    Mask wheel(const Conditional& c, const Dist* cx) {
+        ecga::encode(c, cx, *tonight);
         std::array<double, POOL> q{}, s;
         for (int k = ecga::MODELS - 1; k >= 0; k--) {
             models[k].scores(*tonight, s);

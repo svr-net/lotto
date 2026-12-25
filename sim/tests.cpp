@@ -105,12 +105,18 @@ static void reverse_engineering_finds_a_planted_machine_bias(const std::vector<R
     for (int h = 0; h < NHYP; h++) CHECK(rr.p[h] > 0 && rr.p[h] <= 1);
 }
 
+// A night's contexts with its weekday alone (no machine, ball set or pairing forecast)
+static const Dist* day_only(const std::string& date) {
+    static Dist cx[XCONTEXTS]; for (auto& d : cx) d.clear();
+    cx[X_DAY][DAY_NAMES[weekday(date)]] = 1; return cx;
+}
+
 // The fused kernel's forward differentials: the gradient of a night's loss (task, dispersion and, with the scores
 // collapsed, the floor; chained back through the 13 quantities) and the pushforward dPhi(v) of every score match
 // central finite differences
 static void forward_differentials_match_finite_differences(const std::vector<Round>& real, const std::string&) {
     Conditional cond; const int T = 400; cond.learn(real, 0, T);
-    ecga::Enc e; ecga::encode(cond, DAY_NAMES[weekday(real[T].date)], e);
+    ecga::Enc e; ecga::encode(cond, day_only(real[T].date), e);
     ecga::Model m; Rng r{stream(77, 0)};
     for (double& x : m.th) x += 0.3 * (u53(r) - 0.5);
     const std::vector<Mask> draws = {real[T].draw}; const double w[3] = {1, 0.7, 30};
@@ -154,9 +160,9 @@ static void the_wheel_follows_numbers_drawn_more_often(const std::vector<Round>&
     Conditional cond; EcgaWheel geo;
     for (size_t t0 = 0; t0 < R.size();) {
         size_t t1 = t0 + 1; while (t1 < R.size() && R[t1].date == R[t0].date) t1++;
-        geo.wheel(cond, DAY_NAMES[weekday(R[t0].date)]); geo.learn(R, int(t0), int(t1)); cond.learn(R, int(t0), int(t1)); t0 = t1;
+        geo.wheel(cond, day_only(R[t0].date)); geo.learn(R, int(t0), int(t1)); cond.learn(R, int(t0), int(t1)); t0 = t1;
     }
-    const Mask w = geo.wheel(cond, DAY_NAMES[weekday(next_draw_date(R.back().date))]);
+    const Mask w = geo.wheel(cond, day_only(next_draw_date(R.back().date)));
     std::printf("    of the six, the wheel holds %d\n", std::popcount(w & six));
     CHECK(std::popcount(w) == SET && std::popcount(w & six) >= 5);
 }
