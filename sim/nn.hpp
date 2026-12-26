@@ -25,8 +25,9 @@
 #include <vector>
 
 #include "drawmap.hpp"
+#include "pool.hpp"
 
-struct NestedMC { double tol = 0.02; int k0 = 8, kmax = 128; };  // compute and accuracy only: none of these leans a forecast
+namespace GAME {
 
 struct Mlp {
     // inputs: 7 from the filter and the draws, 10 from the radix digits (one per base), 1 from the machine-aware model,
@@ -136,3 +137,4 @@ struct Mlp {
         }
     }
 };
+}  // namespace GAME

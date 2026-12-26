@@ -20,6 +20,7 @@
 
 #include "assimilate.hpp"
 
+namespace GAME {
 struct DrawMap {
     double m[PICK] = {}, v[PICK];  // the Gaussian over log beta_k
     int updates = 0;
@@ -167,7 +168,7 @@ struct Mapped {
         return i;
     }
     int pick(const std::vector<double>& cum, Rng& r) const { return std::min(C - 1, int(std::upper_bound(cum.begin(), cum.end(), u53(r) * cum.back()) - cum.begin())); }
-    // M draws of six: a component by weight w (one per component, need not be normalised), then ball by ball
+    // M draws: a component by weight w (one per component, need not be normalised), then ball by ball
     std::vector<Mask> sample(const std::vector<double>& w, int M, uint64_t seed, Backend& be) const {
         std::vector<double> cum(C); double t = 0;
         for (int c = 0; c < C; c++) cum[c] = t += w[c];
@@ -183,57 +184,57 @@ struct Mapped {
         });
         return out;
     }
-    // P(4+ of the six in `set` | component c and the first four out, d4 holding h of the set), exactly: summed over
-    // every pair the 5th and 6th balls could be.  P(both in X) = sum_{i in X} p5_i / T5 * (X6 - p6_i) / (T6 - p6_i).
+    // P(HIT or more of the drawn in `set` | component c and all but the last two out, d4 holding h of the set), exactly:
+    // summed over every pair the last two (5, 6 of six) could be. P(both in X) = sum_{i in X} p5_i / T5 * (X6 - p6_i) / (T6 - p6_i).
     double tail4(int c, Mask set, Mask d4, int h) const {
-        if (h >= 4) return 1;
-        if (h <= 1) return 0;
+        if (h >= HIT) return 1;
+        if (h <= HIT - 3) return 0;
         const double* p5 = at(c, PICK - 2); const double* p6 = at(c, PICK - 1);
-        const Mask x = h == 3 ? ~set : set;  // h = 3: 1 - P(both out); h = 2: P(both in)
+        const Mask x = h == HIT - 1 ? ~set : set;  // one short: 1 - P(both out); two short: P(both in)
         double t5 = 0, t6 = 0, x6 = 0;
         for (int i = 0; i < POOL; i++) if (!(d4 >> i & 1)) { t5 += p5[i]; t6 += p6[i]; if (x >> i & 1) x6 += p6[i]; }
         return tail4_sums(c, set, d4, h, t5, t6, x6);
     }
-    // the same, given the totals over the balls left: t5, t6 of the 5th and 6th powered probabilities, x6 of the 6th
-    // over X (out of the set when h = 3, in it when h = 2)
+    // the same, given the totals over the balls left: t5, t6 of the last two's powered probabilities, x6 of the last
+    // over X (out of the set when one short, in it when two)
     double tail4_sums(int c, Mask set, Mask d4, int h, double t5, double t6, double x6) const {
         const double* p5 = at(c, PICK - 2); const double* p6 = at(c, PICK - 1);
-        const Mask x = h == 3 ? ~set : set;
+        const Mask x = h == HIT - 1 ? ~set : set;
         double both = 0;
         for (int i = 0; i < POOL; i++) if (!(d4 >> i & 1) && (x >> i & 1)) both += p5[i] * std::max(0.0, x6 - p6[i]) / std::max(1e-300, t6 - p6[i]);
         both /= std::max(1e-300, t5);
-        return h == 3 ? 1 - both : both;
+        return h == HIT - 1 ? 1 - both : both;
     }
-    // P(4+ in `set` | component c and the first three out, d3 holding h of the set), exactly: the 4th ball summed over,
-    // then tail4. h = 0 cannot reach 4; at h = 1 only a 4th ball in the set can.
+    // P(HIT or more in `set` | component c and all but the last three out, d3 holding h of the set), exactly: the first of
+    // the three summed over, then tail4. Four short cannot reach it; three short, only a ball in the set can.
     double tail3(int c, Mask set, Mask d3, int h) const {
-        if (h == 0) return 0;
+        if (h <= HIT - 4) return 0;
         const double* p4 = at(c, PICK - 3); const double* p5 = at(c, PICK - 2); const double* p6 = at(c, PICK - 1);
         double t4 = 0, t5 = 0, t6 = 0, in6 = 0, out6 = 0, s = 0;  // totals over the balls left after three
         for (int j = 0; j < POOL; j++) if (!(d3 >> j & 1)) { t4 += p4[j]; t5 += p5[j]; t6 += p6[j]; ((set >> j & 1) ? in6 : out6) += p6[j]; }
         for (int j = 0; j < POOL; j++) {
             if (d3 >> j & 1) continue;
             const bool in = set >> j & 1;
-            if (h == 1 && !in) continue;
-            if (h + in >= 4) { s += p4[j]; continue; }
-            // after the 4th ball j: the totals less j's share; X is out of the set at 3, in it at 2
-            const double x6 = h + in == 3 ? out6 - (in ? 0 : p6[j]) : in6 - (in ? p6[j] : 0);
+            if (h == HIT - 3 && !in) continue;
+            if (h + in >= HIT) { s += p4[j]; continue; }
+            // after ball j: the totals less j's share; X is out of the set one short, in it two short
+            const double x6 = h + in == HIT - 1 ? out6 - (in ? 0 : p6[j]) : in6 - (in ? p6[j] : 0);
             s += p4[j] * tail4_sums(c, set, d3 | Mask(1) << j, h + in, t5 - p5[j], t6 - p6[j], x6);
         }
         return s / std::max(1e-300, t4);
     }
-    // P(4+ of the six in `set` | a machine with ties and its first five out), exactly: the 6th ball summed over
+    // P(HIT or more in `set` | a machine with ties and all but its last ball out), exactly: the last ball summed over
     double tail1(const Tied& td, Mask set) const {
         const int h = std::popcount(td.d & set);
-        if (h != 3) return h >= 4;
+        if (h != HIT - 1) return h >= HIT;
         double in = 0, all = 0;
         for (int j = 0; j < POOL; j++) if (!(td.d >> j & 1)) { const double w = td.weight(j); all += w; if (set >> j & 1) in += w; }
         return in / std::max(1e-300, all);
     }
-    // The chance of 4+ of the six in `set` under the mixture w, Rao-Blackwellised: M simulated first threes (a
-    // component by weight, then three balls), each worth its exact conditional chance tail3 rather than a 0 or 1 (a
-    // machine with ties: its first five, worth tail1). Unbiased, with a variance never above the plain count's; se
-    // (optional) its standard error.
+    // The chance of HIT or more of the drawn in `set` under the mixture w, Rao-Blackwellised: M simulated starts (a
+    // component by weight, then all but its last three balls), each worth its exact conditional chance tail3 (tail4
+    // where only two are drawn) rather than a 0 or 1 (a machine with ties: all but its last ball, worth tail1).
+    // Unbiased, with a variance never above the plain count's; se (optional) its standard error.
     double chance4(const std::vector<double>& w, Mask set, int M, uint64_t seed, Backend& be, double* se = nullptr) const {
         std::vector<double> cum(C); double t = 0;
         for (int c = 0; c < C; c++) cum[c] = t += w[c];
@@ -244,7 +245,7 @@ struct Mapped {
                 const int c = pick(cum, r); Mask d = 0;
                 if (tie(c)) { Tied td(*this, c); for (int k = 0; k < PICK - 1; k++) td.next(u53(r)); v[s] = tail1(td, set); continue; }
                 for (int k = 0; k < PICK - 3; k++) d |= Mask(1) << draw_ball(c, k, d, u53(r));
-                v[s] = tail3(c, set, d, std::popcount(d & set));
+                v[s] = PICK > 2 ? tail3(c, set, d, std::popcount(d & set)) : tail4(c, set, d, 0);
             }
         });
         double m = 0, q = 0; for (double x : v) m += x;  // summed in order: the same on every backend
@@ -278,3 +279,4 @@ inline void learn_map(DrawMap& map, const Mapped& M, const std::vector<double>& 
     }
     map.updates++;
 }
+}  // namespace GAME

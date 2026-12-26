@@ -2,8 +2,8 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="The one 15-number UK Lotto wheel: conditional variance encoded in an elliptic conformal geometry and learned walk-forward, beside a particle filter, neural networks, radix digits and the reverse-engineered machine, all learned from every real draw and scored walk-forward.">
-<title>UK Lotto Wheel</title>
+<meta name="description" content="The one 15-number UK Lotto wheel and the EuroMillions play of 12 numbers and 4 Lucky Stars: conditional variance encoded in an elliptic conformal geometry and learned walk-forward, beside a particle filter, neural networks, radix digits and the reverse-engineered machine, all learned from every real draw and scored walk-forward.">
+<title>UK Lotto Wheel &amp; EuroMillions Play</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,750&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
@@ -47,7 +47,9 @@ header { display: grid; gap: 16px; }
 .balls { display: flex; flex-wrap: wrap; gap: 6px; }
 .ball { width: 2.1rem; height: 2.1rem; border-radius: 50%; display: grid; place-items: center; font: 600 0.9rem var(--mono);
   background: var(--surface); border: 2px solid var(--fg2); font-variant-numeric: tabular-nums; }
-.ball.bonus { border-style: dashed; color: var(--fg2); }
+.ball.star { border-radius: 6px; border-color: var(--c4); }
+.ball.star.hit { background: var(--c4); border-color: var(--c4); }
+.ball.small { width: 1.8rem; height: 1.8rem; font-size: 0.8rem; }
 .ball.hit { background: var(--fg); color: var(--bg); border-color: var(--fg); }
 .chart { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 16px; overflow-x: auto; position: relative; }
 .chart svg { display: block; width: 100%; height: auto; }
@@ -90,7 +92,7 @@ nav.tabs a:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
 .muted { color: var(--muted); }
 select { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; }
 .ball.hit { background: var(--s2); border-color: var(--s2); color: var(--bg); font-weight: 700; }
-.ball.bonus-hit { border-style: dashed; border-color: var(--s2); }
+
 .live-draw { display: grid; gap: 8px; }
 .live-draw .line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .live-draw .ln { font: 600 0.8rem var(--mono); color: var(--muted); width: 1.2rem; }
@@ -99,9 +101,13 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
 </style>
 
 <div class="wrap">
-<header>
+<header data-tab="next recent backtest conditional about">
   <div class="eyebrow">UK National Lottery · Lotto 6/59</div>
   <h1>The 15-number wheel for <span id="nd"></span></h1>
+</header>
+<header data-tab="euromillions">
+  <div class="eyebrow">EuroMillions · 5/50 and 2 Lucky Stars of 12</div>
+  <h1>The EuroMillions play for <span id="em-nd"></span></h1>
 </header>
 
 <nav class="tabs" id="tabs" aria-label="Sections">
@@ -109,6 +115,7 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
   <a href="#recent">Last 6 months</a>
   <a href="#backtest">Backtest</a>
   <a href="#conditional">Conditional</a>
+  <a href="#euromillions">EuroMillions</a>
   <a href="#about">About</a>
 </nav>
 
@@ -172,6 +179,46 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
   <p class="note" id="cond-note"></p>
 </section>
 
+<div class="picks5" id="em-play" data-tab="euromillions">
+  <div class="picks5-head"><strong>12 numbers and 4 Lucky Stars</strong><span class="note" id="em-sub"></span></div>
+  <div class="picks5-lines" id="em-nums"></div>
+  <p class="note" id="em-lede"></p>
+  <details open><summary id="em-sum"></summary><div class="picks5-lines" id="em-lines" style="margin-top:8px"></div></details>
+  <p class="note">For the app: <a href="data/euromillions_app.txt">euromillions_app.txt</a> (one line per board) · <a href="data/euromillions.csv">euromillions.csv</a></p>
+</div>
+<section data-tab="euromillions">
+  <div class="eyebrow">Backtest, draw by draw</div>
+  <h2>The play against every draw of the last six months</h2>
+  <p id="em-recent-lede"></p>
+  <div class="facts" id="em-facts"></div>
+  <div class="table-wrap"><table id="em-recent"></table></div>
+  <p class="note" id="em-recent-note"></p>
+</section>
+<section data-tab="euromillions">
+  <div class="eyebrow">Backtest, year by year</div>
+  <h2>How the play has done</h2>
+  <div class="table-wrap"><table id="em-years"></table></div>
+  <p class="note">Caught: drawn numbers among the 12. Stars: drawn stars among the 4. Paid: draws in which some line won a prize.</p>
+</section>
+<section data-tab="euromillions">
+  <div class="eyebrow">The model behind it</div>
+  <h2>What the draws taught it, and which events it conditions on</h2>
+  <p id="em-model-lede"></p>
+  <p><label for="em-pool">Pool</label> <select id="em-pool"><option value="main">Main numbers</option><option value="lucky_stars">Lucky Stars</option></select></p>
+  <h3 class="h3">Every forecast over the backtest</h3>
+  <div class="table-wrap"><table id="em-forecasts"></table></div>
+  <p class="note" id="em-learned"></p>
+  <h3 class="h3">Every conditional rule</h3>
+  <div class="table-wrap"><table id="em-rules"></table></div>
+  <h3 class="h3">A rule's cells</h3>
+  <p><label for="em-pick">Rule</label> <select id="em-pick"></select> <span class="muted" id="em-pick-note"></span></p>
+  <div class="table-wrap"><table id="em-cells"></table></div>
+  <h3 class="h3">How the machines make the numbers</h3>
+  <div class="table-wrap"><table id="em-reverse"></table></div>
+  <h3 class="h3">What it finds in a simulated machine with likelier numbers planted</h3>
+  <div class="table-wrap"><table id="em-planted"></table></div>
+</section>
+
 <section data-tab="about">
   <div class="eyebrow">Method &amp; source</div>
   <p class="note" id="method"></p>
@@ -184,9 +231,21 @@ const $ = (s) => document.querySelector(s);
 const A = D.assimilation, R = A.real, M = R.models, N = R.next;
 const pc = (x, d = 2) => (x * 100).toFixed(d) + "%", sg = (x, d = 2) => (x >= 0 ? "+" : "") + x.toFixed(d);
 const day = (s, o) => new Date(s + "T12:00:00Z").toLocaleDateString("en-GB", Object.assign({ timeZone: "UTC" }, o));
-const gbp = (x) => (x < 0 ? "−" : "") + "£" + Math.abs(Math.round(x)).toLocaleString("en-GB");
+const gbp = (x, d = 0) => (x < 0 ? "−" : "") + "£" + Math.abs(x).toLocaleString("en-GB", { minimumFractionDigits: d, maximumFractionDigits: d });
+const table = (head, rows) => `<thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody>`;
 $("#nd").textContent = day(N.night, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const ball = (n, cls = "") => `<span class="ball ${cls}">${n}</span>`;
+const count = (x) => x.toLocaleString("en-GB"), pv = (x) => (x < 0.001 ? "<0.001" : x.toFixed(3));
+
+// Tables both games show, from a pool's results
+const reverseTable = (H, cut) => table(["Hypothesis", "Evidence vs fair (nats)", "Fair histories: mean", "95%", "p", "Scale learned"],
+  Object.entries(H).map(([n, h]) => `<tr><td>${n}</td><td>${sg(h.evidence)}</td><td>${sg(h.null_mean)}</td><td>${sg(h.null_p95)}</td><td class="${h.p < cut ? "good" : ""}">${h.p.toFixed(2)}</td><td>${(h.scale * 100).toFixed(1)}%</td></tr>`));
+function showCells(rules, name, cellsEl, noteEl) {  // one rule's cells
+  const r = rules[name], tie = r.kind === "together", what = name === "triplet together" ? "Triplets" : "Pairs";
+  noteEl.textContent = r.cells.length === r.cells_total ? `all ${r.cells_total} cells` : `the ${r.cells.length} strongest of ${count(r.cells_total)} cells`;
+  cellsEl.innerHTML = table(["Cell", tie ? `${what} × rounds` : "Numbers in it", tie ? "Out together" : "Drawn", tie ? `Rate <span class="muted">(chance ${pc(r.chance, 3)})</span>` : "P(drawn | cell)", "Lift", "p", "q"],
+    r.cells.map((c) => `<tr><td>${c.cell}</td><td>${count(c.n)}</td><td>${count(c.drawn)}</td><td>${pc(c.p_cond, tie ? 3 : 2)}</td><td>${c.lift.toFixed(3)}</td><td>${pv(c.p)}</td><td class="${c.q < 0.05 ? "good" : ""}">${pv(c.q)}</td></tr>`));
+}
 
 // ---------- the wheel
 (function () {
@@ -290,8 +349,7 @@ const ball = (n, cls = "") => `<span class="ball ${cls}">${n}</span>`;
   $("#rev-lede").textContent = `Each draw is the work of one of several machines and one of several ball sets, chosen on the night; the record shows which, and the order the balls came out. Each physical way the draws could be bent is fitted to every real draw since 2015 as a Bayesian model (how far it lets the numbers stray is learned too) and scored by its evidence against a fair machine: a bias per machine, per ball set and per pairing, numbers favoured in some positions of the order (as heavier balls might be), and the last round leaking into the next (repeats, neighbours, shared final digits). To tell a real effect from luck, every hypothesis is fitted again to ${V.nulls} fair histories with the same machines and ball sets on the same nights. ` +
     (low.length ? `${low.map(([n]) => n).join(", ")} stand${low.length === 1 ? "s" : ""} out beyond what fair histories give.` : `None stands out: every one scores within what fair histories give (lowest p ${Math.min(...hs.map(([, h]) => h.p)).toFixed(2)}).`) +
     ` What can be learned is the schedule: the machine that runs next was forecast right in ${pc(S.machine.hit_rate, 0)} of rounds and the machine and ball set together in ${pc(S["machine x set"].hit_rate, 0)}; but with no machine or set favouring any numbers, knowing which will run does not help choose them.`;
-  $("#rev-table").innerHTML = `<thead><tr><th>Hypothesis</th><th>Evidence vs fair (nats)</th><th>Fair histories: mean</th><th>95%</th><th>p</th><th>Scale learned</th></tr></thead><tbody>` +
-    hs.map(([n, h]) => `<tr><td>${n}</td><td>${sg(h.evidence)}</td><td>${sg(h.null_mean)}</td><td>${sg(h.null_p95)}</td><td class="${h.p < cut ? "good" : ""}">${h.p.toFixed(2)}</td><td>${(h.scale * 100).toFixed(1)}%</td></tr>`).join("") + "</tbody>";
+  $("#rev-table").innerHTML = reverseTable(H, cut);
   $("#rev-note").textContent = `Evidence: the log of how much better the hypothesis predicted the order of every real draw than a fair machine, each draw predicted from the ones before it (its Bayesian evidence); negative means fair did better. p: the share of the ${V.nulls} fair histories that scored as high, so a true effect would show a p near 0; with ${hs.length} hypotheses, only p below ${cut.toFixed(3)} would count. Scale: the typical bias in log-weight the hypothesis settled on.`;
 })();
 
@@ -322,12 +380,12 @@ const ball = (n, cls = "") => `<span class="ball ${cls}">${n}</span>`;
   $("#as-note").textContent = `Only the particle count, the number of simulated draws and the network sizes are fixed; they set the computing budget, not the answer. Every weight, bias scale, drift, learning rate and penalty is learned from the draws.`;
 })();
 
-$("#method").textContent = `Data: the full UK Lotto history from lottery.merseyworld.com, each new night added from lottery.co.uk (sim/fetch.cpp); only the ${A.rounds_total.toLocaleString("en-GB")} rounds since October 2015 are used, when the pool grew from 49 to 59 balls, up to ${day(A.last_draw, { day: "numeric", month: "long", year: "numeric" })}. Everything is computed in C++ (sim/assimilate.cpp, built on Alpine by sim/Dockerfile): the particle filter, the neural networks and their training, the radix strategies, the conditional probabilities, the simulations, the tests and this page; the page only displays the results, and its simulator runs the same C++ kernel as WebAssembly or WebGPU.`;
+$("#method").textContent = `Data: the full UK Lotto history from lottery.merseyworld.com, each new night added from lottery.co.uk (sim/fetch.cpp), and the full EuroMillions history from lottery.co.uk with every UK prize paid; of UK Lotto only the ${A.rounds_total.toLocaleString("en-GB")} rounds since October 2015 are used, when the pool grew from 49 to 59 balls, up to ${day(A.last_draw, { day: "numeric", month: "long", year: "numeric" })}. Everything is computed in C++ (sim/assimilate.cpp and sim/euromillions.cpp, built on Alpine by sim/Dockerfile): the particle filter, the neural networks and their training, the radix strategies, the conditional probabilities, the simulations, the tests and this page; the page only displays the results, and its simulator runs the same C++ kernel as WebAssembly or WebGPU.`;
 
 // ---------- conditional probability: the engine's rules (sim/conditional.hpp), learned walk-forward on every real round
 (function () {
   const C = R.conditional, all = Object.entries(C.rules), rules = all.filter(([n]) => n !== "combined"), part = M["conditional probability"];
-  const pv = (x) => (x < 0.001 ? "<0.001" : x.toFixed(3)), cut = 0.05 / all.length, n0 = (x) => x.toLocaleString("en-GB");
+  const cut = 0.05 / all.length, n0 = count;
   const on = rules.filter(([, r]) => r.differ > 0.5), before = rules.filter(([, r]) => r.kind === "before"), tied = rules.filter(([, r]) => r.kind === "together");
   const chanceOf = (n) => pc(C.rules[n].chance, 3);
   $("#cond-lede").textContent = `${before.length} rules split the 59 numbers before every round by an event, each as it stood before the night: the number itself; drawn in the last round, two or three rounds back; the gap since it was last drawn; how often in the last 20 and the last 100 rounds; its distance from each number of the last round, a number with the same final digit, or others of its decade in the last round; odd or low, by how many of the last six were; the last round's bonus ball; every pair (i given j in the last round, or two rounds back) and every triplet (i given j and k in the last round); the weekday; the machine, the ball set and the pairing that run the round, and what each drew the last time it ran. Each cell counts the numbers in it before a round and how many of them were drawn; a number's chance is 6/59 = ${pc(6 / 59)}. ${tied.length} more ask which numbers come out together in the same round: ${tied.map(([n]) => n).join(", ")}. Each of their cells is a pair, a triplet or a class of pairs (all pairs a distance apart), counting its pairs times the rounds and how many came out together; a pair's chance is ${chanceOf("pair together")}, a triplet's ${chanceOf("triplet together")}. Counts are over the ${n0(A.rounds_total)} rounds of the 59-ball era; lift is a cell's rate over its chance. p is exact (two-sided binomial; a class of pairs counted at its binomial equivalent, since pairs that share a number come out together more often), q adjusts it for every cell of the same rule (Benjamini-Hochberg), and the chi-square asks whether a rule's cells differ more than chance gives.`;
@@ -338,13 +396,7 @@ $("#method").textContent = `Data: the full UK Lotto history from lottery.merseyw
       `<td>${pc(r.weight, 1)}</td><td>${sg(r.log_lik_ratio)}</td><td class="${r.p_better < cut ? "good" : ""}">${r.p_better.toFixed(2)}</td><td>${r.hits4} <span class="muted">(${(r.rounds * A.chance.rate4).toFixed(1)})</span></td><td class="${r.p4 < cut ? "good" : ""}">${r.p4.toFixed(3)}</td></tr>`).join("") + "</tbody>";
   const pick = $("#cond-pick");
   pick.innerHTML = rules.map(([n]) => `<option>${n}</option>`).join("");
-  function cells() {
-    const r = C.rules[pick.value];
-    $("#cond-pick-note").textContent = r.cells.length === r.cells_total ? `all ${r.cells_total} cells` : `the ${r.cells.length} strongest of ${n0(r.cells_total)} cells`;
-    const tie = r.kind === "together", what = pick.value === "triplet together" ? "Triplets" : "Pairs";
-    $("#cond-cells").innerHTML = `<thead><tr><th>Cell</th><th>${tie ? `${what} × rounds` : "Numbers in it"}</th><th>${tie ? "Out together" : "Drawn"}</th><th>${tie ? `Rate <span class="muted">(chance ${pc(r.chance, 3)})</span>` : "P(drawn | cell)"}</th><th>Lift</th><th>p</th><th>q</th></tr></thead><tbody>` +
-      r.cells.map((c) => `<tr><td>${c.cell}</td><td>${n0(c.n)}</td><td>${n0(c.drawn)}</td><td>${pc(c.p_cond, tie ? 3 : 2)}</td><td>${c.lift.toFixed(3)}</td><td>${pv(c.p)}</td><td class="${c.q < 0.05 ? "good" : ""}">${pv(c.q)}</td></tr>`).join("") + "</tbody>";
-  }
+  const cells = () => showCells(C.rules, pick.value, $("#cond-cells"), $("#cond-pick-note"));
   pick.value = rules.slice().sort((a, b) => a[1].p - b[1].p)[0][0];  // open on the rule whose cells differ most
   pick.onchange = cells; cells();
   $("#cond-family").innerHTML = `<thead><tr><th>Family</th><th>Chi-square</th><th>df</th><th>p</th><th>Cells q &lt; 0.05</th><th>Strongest cell</th><th>Lift</th><th>p</th><th>q</th></tr></thead><tbody>` +
@@ -354,6 +406,55 @@ $("#method").textContent = `Data: the full UK Lotto history from lottery.merseyw
   $("#cond-note").textContent = `Cells differ: the chance that a rule's cells differ from chance at all, against all of them at chance (nine times as likely a priori as every strength of difference together), from how well each explains the cells (exact Beta-binomial likelihoods); a rule conditions only as far as that chance and the strength it implies allow, so chance patterns leave it near chance. Over the backtest: that chance averaged over the backtest's nights. Exponent: what the learned combination now makes of the rule's log-lift (1 takes the lift as estimated, 0 ignores it), ± its sd, shown where the cells more likely than not differ. Weight: the rule's share of the conditional part, from its real predictions. Log score: the log-probability the rule's forecast gave each real set of six, minus fair's, summed over the ${n0(part.rounds)} backtest rounds; p from flipping signs (one-sided). 4+ of 15: rounds in which the rule's 15 likeliest numbers held 4+ (for a rule of ties, the 15 that come out most often in its simulated draws; expected by chance in brackets), p exact binomial. With ${all.length} forecasts, a p below ${cut.toFixed(4)} is needed to stand out (it would be highlighted). The machine, ball set and pairing of a coming night are not known before it: those rules average their lifts over the forecast of what runs.`;
 })();
 
+// ---------- EuroMillions: the same engine on the main numbers and on the Lucky Stars, played together (sim/euromillions.hpp)
+(function () {
+  const E = D.euromillions;
+  if (!E) { $('nav.tabs a[href="#euromillions"]').remove(); return; }
+  const X = E.next, W = E.wheel, P = E.recent.rounds, lines = X.lines.length, cost = lines * E.price, full = { day: "numeric", month: "long", year: "numeric" };
+  const small = (ns, held, cls = "") => ns.map((b) => ball(b, `small ${cls}${held.includes(b) ? " hit" : ""}`)).join("");
+  const row = (tag, l, cls = "") => `<div class="line"><span class="ln">${tag}</span><div class="balls">${l.numbers.map((n) => ball(n, cls)).join("")}${l.stars.map((n) => ball(n, "star")).join("")}</div></div>`;
+  $("#em-nd").textContent = day(X.night, { weekday: "long", ...full });
+  $("#em-sub").textContent = `${lines} lines · ${gbp(cost, 2)} a draw`;
+  $("#em-nums").innerHTML = row("", X, "lead");
+  $("#em-lede").textContent = `The numbers and the Lucky Stars (square) that conditional variance encoded in an elliptic conformal geometry scores highest: the UK Lotto wheel's engine, run on each pool separately, on every draw since February 2004 for the numbers and since September 2016, when the stars became 12, for the stars. Whenever 4 of the five drawn are among the 12, at least one line matches 3 of them; every pair of the 4 stars is on two lines.`;
+  $("#em-sum").textContent = `The ${lines} lines`;
+  $("#em-lines").innerHTML = X.lines.map((l, i) => row(i + 1, l)).join("");
+
+  const sum = (f) => P.reduce((s, r) => s + f(r), 0), won = sum((r) => r.prizes), spent = P.length * cost;
+  $("#em-recent-lede").textContent = `Every draw from ${day(P[0].date, full)} to ${day(P[P.length - 1].date, full)}, scored against the 12 numbers and 4 stars chosen for it from the draws before it only, in the same ${lines} lines, and paid what each prize tier paid UK winners that night.`;
+  $("#em-facts").innerHTML = [["Draws", P.length], ["4+ of 12", sum((r) => r.in >= 4)], ["3+ line", sum((r) => r.best >= 3)], ["Both stars", sum((r) => r.stars_in === 2)], ["Draws with a prize", sum((r) => r.paid > 0)],
+    ["Cost", gbp(spent)], ["Prizes", gbp(won, 2)], ["Net", gbp(won - spent, 2)]].map(([k, v]) => `<span>${k} <b>${v}</b></span>`).join("");
+  $("#em-recent").innerHTML = table(["Draw", "Drawn", "Of the 12", "Stars", "Best line", "Paid", "Prizes", "Net"], P.slice().reverse().map((r) =>
+    `<tr><td>${day(r.date, { weekday: "short", day: "numeric", month: "short" })} <span class="muted">${r.machine} / ${r.ball_set}</span></td>` +
+    `<td><div class="balls" style="justify-content:flex-end;flex-wrap:nowrap">${small(r.draw, r.numbers)}${small(r.drawn_stars, r.stars, "star")}</div></td>` +
+    `<td class="${r.in >= 4 ? "good" : ""}">${r.in}</td><td class="${r.stars_in === 2 ? "good" : ""}">${r.stars_in}</td><td>${r.best_line.join(" + ")}</td><td>${r.paid || ""}</td><td>${r.prizes ? gbp(r.prizes, 2) : ""}</td><td>${gbp(r.prizes - cost, 2)}</td></tr>`));
+  $("#em-recent-note").textContent = `Highlighted numbers and stars were among that draw's 12 and 4. The play was chosen walk-forward by today's method, so this is what the method would have played, not a record of tickets bought. Best line: numbers + stars on the line that won the most. Paid: lines that won a prize. Net subtracts the ${gbp(cost, 2)} the ${lines} lines cost. Machine and ball set as announced on the night.`;
+
+  $("#em-years").innerHTML = table(["Year", "Draws", "Caught", "4+ of 12", "3+ line", "Stars", "Both stars", "Paid", "Cost", "Prizes", "Net"],
+    [...Object.entries(E.years), ["All", W]].map(([y, t]) => `<tr class="${y === "All" ? "ens" : ""}"><td>${y}</td><td>${count(t.rounds)}</td><td>${count(t.caught)}</td><td>${t.hits4}</td><td>${t.line3}</td><td>${count(t.caught_stars)}</td><td>${t.stars2}</td><td>${t.paid}</td><td>${gbp(t.cost)}</td><td>${gbp(t.prizes)}</td><td>${gbp(t.prizes - t.cost)}</td></tr>`));
+
+  $("#em-model-lede").textContent = `The full UK Lotto model on each pool: the particle filter, ${E.main.networks} neural networks, ${E.main.radix_experts} radix strategies, the reverse-engineered machine, the conditional rules and their mixture, each forecasting every draw since ${day(E.main.real.first_night, { month: "long", year: "numeric" })} from the draws before it.`;
+  const pool = $("#em-pool"), pick = $("#em-pick"), rules = () => E[pool.value].real.conditional.rules;
+  function show() {
+    const S = E[pool.value], R = S.real, stars = pool.value === "lucky_stars", G = R.geometry, set = stars ? "2 of 4" : "4+ of 12", line = stars ? "2-star line" : "3+ line";
+    const cells = Object.entries(rules()).filter(([n]) => n !== "combined");
+    $("#em-forecasts").innerHTML = table(["Forecast", "Weight now", "Log score vs fair (nats)", set, "Rate", line], [
+      `<tr class="ens"><td>The play's ${stars ? "stars" : "numbers"}</td><td>–</td><td>–</td><td>${R.wheel.hits4}</td><td>${pc(R.wheel.hits4 / R.wheel.rounds)}</td><td>${pc(R.wheel.line3 / R.wheel.rounds, 1)}</td></tr>`,
+      ...Object.entries(R.models).map(([n, m]) => `<tr><td>${n}</td><td>${n in R.mixture_weights ? pc(R.mixture_weights[n], 1) : "–"}</td><td>${n === "fair" ? "–" : sg(m.log_lik_ratio)}</td><td>${m.hits4}</td><td>${pc(m.rate4)}</td><td>${pc(m.rate3, 1)}</td></tr>`)]);
+    $("#em-learned").textContent = `${count(R.rounds)} draws from ${day(R.first_night, full)}. The ${stars ? "stars'" : "numbers'"} geometry: curvature ${G.kappa.toFixed(2)}, conformal factors ${G.alpha.map((a) => a.toFixed(2)).join(", ")} for the means, the variances and the means over their spread. The filter's bias per ${stars ? "star" : "number"}: ${(R.filter.tau[1] * 100).toFixed(2)}%. The next machine was forecast right in ${pc(R.machine_aware.schedule.machine.hit_rate, 0)} of draws.`;
+    $("#em-rules").innerHTML = table(["Rule", "Cells", "Cells q &lt; 0.05", "Cells differ now", "Weight", "Log score vs fair (nats)", set], Object.entries(rules()).map(([n, r]) =>
+      `<tr class="${n === "combined" ? "ens" : ""}"><td>${n}</td>${n === "combined" ? "<td>–</td><td>–</td><td>–</td>" : `<td>${count(r.cells_total)}</td><td>${r.significant_q05}</td><td>${pc(r.differ, 0)}</td>`}<td>${pc(r.weight, 1)}</td><td>${sg(r.log_lik_ratio)}</td><td>${r.hits4}</td></tr>`));
+    pick.innerHTML = cells.map(([n]) => `<option>${n}</option>`).join("");
+    pick.value = cells.sort((a, b) => a[1].p - b[1].p)[0][0];  // open on the rule whose cells differ most
+    pick.onchange();
+    $("#em-reverse").innerHTML = reverseTable(S.reverse.hypotheses, 0.05 / Object.keys(S.reverse.hypotheses).length);
+    $("#em-planted").innerHTML = table(["Simulated machine", "Bias learned", "Mixture's log score (nats)", set, "Knowing the bias"], S.validation.map((v) =>
+      `<tr><td>${v.delta ? `${v.planted.length} ${stars ? "stars" : "numbers"} +${Math.round(v.delta * 100)}%${v.machine ? ` on machine ${v.machine} only` : ""}` : "nothing planted"}</td><td>${(v.filter.tau[1] * 100).toFixed(2)}%</td><td>${sg(v.models.mixture.log_lik_ratio, 1)}</td><td>${pc(v.models.mixture.rate4)}</td><td>${pc(v.oracle_rate4)}</td></tr>`));
+  }
+  pick.onchange = () => showCells(rules(), pick.value, $("#em-cells"), $("#em-pick-note"));
+  pool.onchange = show; show();
+})();
+
 // ---------- menu: one tab of sections at a time, chosen by the URL hash
 (function () {
   const nav = $("#tabs"), links = [...nav.querySelectorAll("a")];
@@ -361,7 +462,7 @@ $("#method").textContent = `Data: the full UK Lotto history from lottery.merseyw
   const tabs = links.map((a) => a.hash.slice(1));
   function show(scroll) {
     const t = tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : tabs[0];
-    parts.forEach((el) => el.classList.toggle("off", el.dataset.tab !== t));
+    parts.forEach((el) => el.classList.toggle("off", !el.dataset.tab.split(" ").includes(t)));
     links.forEach((a) => (a.hash.slice(1) === t ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
     if (scroll && window.scrollY > nav.offsetTop) window.scrollTo({ top: nav.offsetTop });
   }

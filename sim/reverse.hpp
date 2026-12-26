@@ -22,6 +22,7 @@
 
 #include "assimilate.hpp"
 
+namespace GAME {
 constexpr double RTAUS[] = {0.01, 0.02, 0.05, 0.1, 0.2};
 constexpr int NT = int(std::size(RTAUS));
 inline double tau_logev(const double* lev) { double v[NT]; for (int t = 0; t < NT; t++) v[t] = lev[t] - std::log(double(NT)); double mx = *std::max_element(v, v + NT), s = 0; for (double x : v) s += std::exp(x - mx); return mx + std::log(s); }
@@ -219,3 +220,4 @@ inline ReverseResult reverse_test(const std::vector<Round>& R, int nulls, uint64
     }
     return out;
 }
+}  // namespace GAME

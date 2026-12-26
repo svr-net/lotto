@@ -15,6 +15,7 @@
 
 #include "assimilate.hpp"
 
+namespace GAME {
 constexpr int NBASES = 10, RULES = 8, EXPERTS = NBASES * RULES;
 constexpr int PRIMES[NBASES] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29};
 inline const char* RULE_NAMES[RULES] = {"hot, 20 rounds", "hot, 100 rounds", "hot, all rounds", "cold, 20 rounds", "cold, 100 rounds",
@@ -84,3 +85,4 @@ inline void radix_experts(const RadixHistory& H, const std::vector<Round>& R, in
         for (int n = 0; n < POOL; n++) feat[n * NBASES + bi] = hot100[n];
     }
 }
+}  // namespace GAME

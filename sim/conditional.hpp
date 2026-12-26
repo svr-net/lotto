@@ -6,14 +6,15 @@
 //   number           the number itself (its own rate over every round)
 //   repeat, lag 2, lag 3   drawn in the last round before the night; in the one before; three rounds back
 //   gap              rounds since last drawn: 1, 2, 3-5, 6-10, 11-20, 21-40, 41+ (or never)
-//   recent count     times drawn in the last 20 rounds: 0 .. 4, 5+
-//   long count       times drawn in the last 100 rounds: 0-6, 7-8, 9-10, 11-12, 13-14, 15+ (10.2 on average)
+//   recent count     times drawn in the last SHORT rounds (20; the Lucky Stars 12, so about 2 on average in every pool): 0 .. 4, 5+
+//   long count       times drawn in the last LONG rounds (100; the Lucky Stars 60, about 10 on average): 0-6, 7-8, 9-10, 11-12, 13-14, 15+
 //   distance         d apart from a number of the last round, every d (1 apart: a neighbour)
 //   final digit      a number with the same final digit was drawn in the last round
 //   decade count     how many of the last round's other numbers share its decade (1-9, 10-19, ..., 50-59): 0, 1, 2, 3+
 //   odd count        odd or even, by how many of the last round's six were odd
-//   low count        low (1-29) or high, by how many of the last round's six were low
-//   bonus            it was the last round's bonus ball
+//   low count        in the lower half (1-29 of 59) or not, by how many of the last round's six were
+//   bonus            it was the last round's bonus ball (a pool with no bonus ball: one of the round's other balls, a main
+//                    number that was a star, a star that was a main number)
 //   follower         P(i | j drawn in the last round), every pair j != i
 //   follower lag 2   P(i | j drawn two rounds back), every pair
 //   pair follower    P(i | j and k both drawn in the last round), every triplet
@@ -28,7 +29,7 @@
 // the round drew (k), against the chance that two given numbers are both drawn, 6/59 x 5/58 (three: x 4/57):
 //   pair together      every pair its own class (1,711)
 //   distance together  pairs by how far apart they are (1 apart: consecutive numbers)
-//   triplet together   every triplet its own class (32,509)
+//   triplet together   every triplet its own class (32,509); none in a pool that draws two
 // The pairs of a class share numbers, so under a fair draw its count in a round varies more than a binomial's (or
 // less): its exact design effect scales n and k to their binomial equivalents before the Beta-binomial and the tests
 // see them (1 for a single pair or triplet). Classes of pairs by their decades, or by odd or even and low or high,
@@ -61,7 +62,8 @@
 
 #include "reverse.hpp"
 
-enum CondRule { C_NUMBER, C_REPEAT, C_LAG2, C_LAG3, C_GAP, C_RECENT, C_LONG, C_DISTANCE, C_DIGIT, C_DECADE, C_ODD, C_LOW, C_BONUS,
+namespace GAME {
+enum CondRule { C_NUMBER, C_REPEAT, C_LAG2, C_LAG3, C_GAP, C_RECENT, C_LONG, C_DISTANCE, C_DIGIT, C_DECADE, C_ODD, C_LOW, C_OTHER,
                 C_FOLLOWER, C_FOLLOWER2, C_PAIR_FOLLOWER, C_WEEKDAY, C_MACHINE, C_BALL_SET, C_PAIRING, C_MACHINE_LAST, C_SET_LAST,
                 C_PAIR, C_PAIR_DISTANCE, C_TRIPLET, CRULES };
 constexpr int C_TOGETHER = C_PAIR;  // the rules of ties, from here on: those of pairs, then the triplets
@@ -69,10 +71,10 @@ constexpr int TIE_RULES = CRULES - C_TOGETHER, PAIR_RULES = C_TRIPLET - C_TOGETH
 inline bool together(int r) { return r >= C_TOGETHER; }
 constexpr int CEXPERTS = CRULES + 1;  // each rule, then the learned combination of all of them
 inline const char* COND_NAMES[CEXPERTS] = {"number", "repeat", "lag 2", "lag 3", "gap", "recent count", "long count", "distance", "final digit",
-                                           "decade count", "odd count", "low count", "bonus", "follower", "follower lag 2", "pair follower",
+                                           "decade count", "odd count", "low count", OTHER_RULE, "follower", "follower lag 2", "pair follower",
                                            "weekday", "machine", "ball set", "machine x set", "machine last", "set last", "pair together",
                                            "distance together", "triplet together", "combined"};
-constexpr int COND_WINDOW = 20, LONG_WINDOW = 100;
+
 // The chance that a given number is drawn; two given numbers both; three; four
 constexpr double P1 = double(PICK) / POOL, P2 = P1 * (PICK - 1) / (POOL - 1), P3 = P2 * (PICK - 2) / (POOL - 2), P4 = P3 * (PICK - 3) / (POOL - 3);
 // What a rule's cell depends on beyond the draws before the night: nothing, the weekday, or the round's machine, ball
@@ -93,7 +95,7 @@ inline std::string round_group(int x, const Round& r) {  // a real round's group
     return x == X_DAY ? DAY_NAMES[weekday(r.date)] : x == X_MACHINE ? r.machine : x == X_SET ? r.ball_set : x == X_PAIRING ? r.machine + "|" + r.ball_set : "";
 }
 constexpr Mask ODD = [] { Mask m = 0; for (int i = 0; i < POOL; i += 2) m |= Mask(1) << i; return m; }();  // the numbers 1, 3, 5, ...
-constexpr Mask LOW = (Mask(1) << 29) - 1;                                                             // 1-29
+constexpr Mask LOW = (Mask(1) << POOL / 2) - 1;                                                       // the lower half
 inline std::string num(int i) { return std::to_string(i + 1); }
 
 // The strengths a rule's Beta prior around its chance may have (in trials counted), log-uniform a priori; "no
@@ -173,7 +175,7 @@ struct Together {
                 const double s = size[c], b = s * (s - 1) / 2 - a;
                 deff.push_back(1 + 2 * (a * (P3 - p * p) + b * (P4 - p * p)) / (s * p * (1 - p)));
             }
-        } else {
+        } else if (PICK > 2) {  // two balls make no triplet: no classes, and the rule lifts nothing
             for (int i = 0; i < POOL; i++) for (int j = i + 1; j < POOL; j++) for (int l = j + 1; l < POOL; l++) {
                 const int c = int(name.size()); name.push_back(num(i) + " & " + num(j) + " & " + num(l)); size.push_back(1); deff.push_back(1);
                 const int t[3] = {i, j, l};
@@ -296,7 +298,8 @@ struct Conditional {
     Together tog[TIE_RULES];   // the rules of ties
     double lbf[CRULES][NA] = {};  // each rule's log Bayes factor per strength: the sum of its cells'
     std::vector<Mask> hist;  // every round before the night
-    int last[POOL], bonus = -1, recent[POOL] = {}, longc[POOL] = {};
+    Mask other = 0;          // the last round's other balls
+    int last[POOL], recent[POOL] = {}, longc[POOL] = {};
     std::map<std::string, Mask> on_machine, on_set;  // the last draw on each machine, each ball set
     std::vector<Combination> comb;  // the combination, one per prior scale
     // the night as forecast, from which its orders teach the combination: every number's log-lift under each rule
@@ -338,7 +341,7 @@ struct Conditional {
             case C_DECADE: { const int c = share([&](int j) { return (j + 1) / 10 == (i + 1) / 10; }); return f(c >= 3 ? "3+" : std::to_string(c)); }
             case C_ODD: return f(std::string(ODD & me ? "odd" : "even") + ", " + std::to_string(std::popcount(prev & ODD)) + " odd");
             case C_LOW: return f(std::string(LOW & me ? "low" : "high") + ", " + std::to_string(std::popcount(prev & LOW)) + " low");
-            case C_BONUS: return yn(bonus == i);
+            case C_OTHER: return yn(other & me);
             case C_FOLLOWER: for (Mask m = prev & ~me; m; m &= m - 1) f(num(std::countr_zero(m)) + " > " + num(i)); return;
             case C_FOLLOWER2: for (Mask m = prev2 & ~me; m; m &= m - 1) f(num(std::countr_zero(m)) + " > " + num(i)); return;
             case C_PAIR_FOLLOWER:
@@ -397,6 +400,7 @@ struct Conditional {
             std::fill(V[r], V[r] + POOL, 0.0); std::fill(xl[r], xl[r] + POOL, 0.0);
             if (!together(r)) { for (int i = 0; i < POOL; i++) rule_lift(r, i, ctx[cond_context(r)], s, xl[r][i], V[r][i]); continue; }
             const Together& t = tog[r - C_TOGETHER];
+            if (t.name.empty()) continue;
             if (r == C_TRIPLET) { for (size_t h = 0; h < std::size(psi); h++) psi[h] = std::log(lift_of(t.rounds, double(h), t.p, s, &v)); continue; }
             std::vector<double> lc(t.name.size());
             for (size_t c = 0; c < lc.size(); c++) lc[c] = std::log(lift_of(t.n_eff(c), t.k_eff(c), t.p, s, &v));
@@ -473,11 +477,11 @@ struct Conditional {
         for (int r = C_TOGETHER; r < CRULES; r++) tog[r - C_TOGETHER].totals(lbf[r]);
         for (int t = t0; t < t1; t++) {
             const int T = int(hist.size());
-            if (T >= COND_WINDOW) for (Mask m = hist[T - COND_WINDOW]; m; m &= m - 1) recent[std::countr_zero(m)]--;
-            if (T >= LONG_WINDOW) for (Mask m = hist[T - LONG_WINDOW]; m; m &= m - 1) longc[std::countr_zero(m)]--;
+            if (T >= SHORT) for (Mask m = hist[T - SHORT]; m; m &= m - 1) recent[std::countr_zero(m)]--;
+            if (T >= LONG) for (Mask m = hist[T - LONG]; m; m &= m - 1) longc[std::countr_zero(m)]--;
             hist.push_back(R[t].draw);
             for (Mask m = R[t].draw; m; m &= m - 1) { const int i = std::countr_zero(m); last[i] = T; recent[i]++; longc[i]++; }
-            bonus = R[t].bonus; on_machine[R[t].machine] = R[t].draw; on_set[R[t].ball_set] = R[t].draw;
+            other = R[t].other; on_machine[R[t].machine] = R[t].draw; on_set[R[t].ball_set] = R[t].draw;
         }
     }
 
@@ -522,7 +526,7 @@ struct Conditional {
 };
 
 // The report's family tests of the draws themselves, beyond the rules: whether a number comes out at one place in the
-// order more than chance (ball k of the six), and whether a night's second round repeats its first.
+// order more than chance (ball k of the round), and whether a night's second round repeats its first.
 inline void write_families(FILE* f, const std::vector<Round>& R, const char* ind) {
     const double T = double(R.size()), P = P1;
     struct Cell { std::string name; double n, k, p0, p; };
@@ -539,7 +543,7 @@ inline void write_families(FILE* f, const std::vector<Round>& R, const char* ind
         std::fprintf(f, "]}%s\n", last ? "" : ",");
     };
     std::fprintf(f, "%s\"families\": {\n", ind);
-    {   // ball position: ball k of the order is i, chance 1/59 each
+    {   // ball position: ball k of the order is i, chance 1 in POOL each
         std::vector<Cell> c; double chi = 0;
         for (int k = 0; k < PICK; k++) {
             double n[POOL] = {}; for (auto& r : R) n[r.order[k]]++;
@@ -558,3 +562,4 @@ inline void write_families(FILE* f, const std::vector<Round>& R, const char* ind
     }
     std::fprintf(f, "%s}", ind);
 }
+}  // namespace GAME

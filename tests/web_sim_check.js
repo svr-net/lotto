@@ -1,7 +1,8 @@
 // The report in headless Chromium, served as pages.yml assembles the site from results/ (report.html as index.html,
 // results/*.json and results/exports/* under data/): no page errors; the simulator's WebAssembly (run_cpu) and WebGPU
 // (SwiftShader) fill the same histograms word for word, and its button fills the table; the Conditional tab shows
-// every rule, a rule's cells when one is picked (a rule of ties too), and the families. Exits 1 if a check fails.
+// every rule, a rule's cells when one is picked (a rule of ties too), and the families; the EuroMillions tab shows its
+// play, its last six months and years as the results have them, and both pools. Exits 1 if a check fails.
 //
 //   node tests/web_sim_check.js
 const http = require("http"), fs = require("fs"), path = require("path");
@@ -75,8 +76,27 @@ server.listen(0, "127.0.0.1", async () => {
     check(C.tie[0] > 0 && C.tie[1].includes("Triplets × rounds"), "picking a rule of ties does not show its cells");
     check(C.families === 2, `${C.families} families, not 2`);
     check(C.model > 0, "no text on the conditional part in the model");
+
+    await p.click('#tabs a[href="#euromillions"]');
+    await p.locator("#em-play").waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
+    const E = await p.evaluate(() => {
+      const rows = (s) => document.querySelectorAll(s + " tbody tr").length, D2 = D.euromillions, pool = $("#em-pool");
+      const nums = (s) => [...document.querySelectorAll(s)].map((b) => +b.textContent), flat = (ls) => ls.flatMap((l) => [...l.numbers, ...l.stars]);
+      const same = (a, b) => a.join() === b.join(), pools = {};
+      for (const name of ["main", "lucky_stars"]) {
+        pool.value = name; pool.dispatchEvent(new Event("change")); const R = D2[name].real;
+        pools[name] = rows("#em-forecasts") === Object.keys(R.models).length + 1 && rows("#em-rules") === Object.keys(R.conditional.rules).length && rows("#em-cells") > 0 && rows("#em-reverse") > 0 && rows("#em-planted") === D2[name].validation.length;
+      }
+      return { visible: $("#em-play").offsetParent !== null, hidden: $("#wheel").offsetParent === null, title: [...document.querySelectorAll("h1")].filter((h) => h.offsetParent).map((h) => h.textContent),
+               play: same(nums("#em-nums .ball"), flat([D2.next])) && same(nums("#em-lines .ball"), flat(D2.next.lines)),
+               months: rows("#em-recent") === D2.recent.rounds.length, years: rows("#em-years") === Object.keys(D2.years).length + 1, pools };
+    });
+    check(E.visible && E.hidden && E.title.length === 1 && E.title[0].includes("EuroMillions"), "the EuroMillions tab does not show on its own");
+    check(E.play, "the EuroMillions play is not the results'");
+    check(E.months && E.years, "the EuroMillions record is not the results'");
+    check(E.pools.main && E.pools.lucky_stars, "a EuroMillions pool's tables are not complete");
     check(errors.length === 0, "page errors: " + errors.join("; "));
-    console.log(JSON.stringify({ runs: runs.map((r) => ({ weighted: r.weighted, gpu: r.gpu !== null, differing: r.differing })), table, conditional: C }));
+    console.log(JSON.stringify({ runs: runs.map((r) => ({ weighted: r.weighted, gpu: r.gpu !== null, differing: r.differing })), table, conditional: C, euromillions: E }));
   } catch (e) {
     check(false, e.stack || String(e));
   } finally {

@@ -1,9 +1,10 @@
 # lotto
 
-One 15-number wheel for the UK Lotto (6 from 59): the conditional rules' means and variances encoded in an elliptic
-conformal geometry and learned walk-forward with forward differentials, beside the forecasts of a particle filter,
-neural networks, radix digits and a reverse-engineered machine, all learned from every real draw and scored
-walk-forward. The report is published at https://svr-net.github.io/lotto/.
+One 15-number wheel for the UK Lotto (6 from 59), and one play of 12 numbers and 4 Lucky Stars for EuroMillions (5 from
+50 and 2 from 12): the conditional rules' means and variances encoded in an elliptic conformal geometry and learned
+walk-forward with forward differentials, beside the forecasts of a particle filter, neural networks, radix digits and a
+reverse-engineered machine, all learned from every real draw and scored walk-forward. The report is published at
+https://svr-net.github.io/lotto/, EuroMillions in its own tab.
 
 Everything is C++: the pipeline, the fetcher, the run's check, the report and the tests.
 
@@ -15,8 +16,21 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
   agree on every set drawn but not always on the order the balls came out: over the 16 nights to 21 Nov 2026 they
   differ in 18 of 32 rounds, nearly every second round, and on the machine and ball set on 3 nights.
   `fetch --check` compares the CSV's last night with lottery.co.uk.
+- `data/euromillions_full.csv`: every EuroMillions draw since the first (13 February 2004) from lottery.co.uk, with the
+  order the balls and stars came out, the machine and ball set (unknown for 6 draws) and what one UK winner of each prize
+  tier was paid (0: no UK winner or no such tier that night; the jackpot as it stood). `fetch --game euromillions`
+  appends the new nights, and writes the whole file when there is none.
 - `sim/`: the C++, built on Alpine by `sim/Dockerfile`.
-  - `assimilate.cpp`: the driver, over `pipeline.hpp`. Before every real draw night of the 59-ball era it makes six
+  - One engine for every pool of balls: `games.hpp` holds each pool's sizes, windows, wheel design and columns (UK Lotto's
+    59; EuroMillions' 50 main numbers, and its 12 Lucky Stars), and the engine's headers compile once per pool, in the
+    namespace of the pool named by `GAME`. What follows is written for UK Lotto; the other pools run the same code.
+  - `euromillions.cpp`: EuroMillions' driver. It studies the main numbers (every draw since 2004) and the Lucky Stars
+    (every draw since 27 September 2016, when they became 12) separately (`euro_main.cpp`, `euro_stars.cpp`, over
+    `engine.hpp` and `pool.hpp`), scored walk-forward from 2018. `euromillions.hpp` plays them together: the 12 numbers
+    and 4 stars the encoding scores highest, in 12 lines at £2.50, a "3 if 4" design whose lines carry every pair of the 4
+    stars twice. Every past draw is priced with what its tiers paid in the UK that night. Writes
+    `results/euromillions.json`, the exports and the report, then checks the run.
+  - `assimilate.cpp`: UK Lotto's driver, over `pipeline.hpp` and `uk_lotto.hpp`. Before every real draw night of the 59-ball era it makes six
     forecasts from the draws before it, and every round that night resets them:
     - a Rao-Blackwellised particle filter (`assimilate.hpp`): the machine as a hidden state, its bias scale and drift
       learned, updated on the exact probability of each draw's order;
@@ -53,7 +67,8 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
   - `conditional.hpp`: conditional probability, the sixth forecast, 25 rules. 22 are P(a number is drawn | an event
     before the night): the number itself; drawn 1, 2 or 3 rounds back; the gap since last drawn; counts in the last 20
     and 100 rounds; its distance from each number of the last round, the same final digit or others of its decade in
-    the last round; odd and low, by the last round's balance; the last bonus ball; every pair (i given j in the last
+    the last round; odd and low, by the last round's balance; the last bonus ball (in EuroMillions the last Lucky
+    Stars, and for the stars the last main numbers); every pair (i given j in the last
     round, or two rounds back) and every triplet (i given j and k both in the last round); the weekday; the machine,
     the ball set and the pairing that run the round, and what each drew the last time it ran. Every event is read as
     it stood before the night, for learning and forecasting alike. 3 are rules of ties, which numbers come out together
@@ -91,38 +106,45 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
   - `tests.cpp`: the tests: the pipeline on small budgets, a planted bias found and a fair machine left alone, a
     planted machine bias reverse-engineered, planted followers, pairs and triplets found by the conditional rules,
     numbers drawn more often found by the wheel, its forward differentials against finite differences, one core
-    against the lock-free threads, the wheel, the report and the run's check, the sources' readers, the dates and
-    the exact tests.
-  - `kernel.hpp`, `threads.hpp`, `models.hpp`, `data.hpp`: the fused Monte Carlo kernel (C++ and WGSL), the lock-free
-    multi-core backend, the wheel and exact probabilities, the data reader and the draw calendar.
-  - `web.cpp`: a thin WebAssembly wrapper the report calls to simulate the wheel on the viewer's device, on the CPU or
-    on WebGPU; both give the same histograms.
+    against the lock-free threads, the wheel, EuroMillions' play priced line by line and its pools' planted numbers, the
+    report and the runs' checks, the sources' readers, the dates and the exact tests.
+  - `kernel.hpp`, `threads.hpp`, `models.hpp`, `data.hpp`, `common.hpp`, `report.hpp`: the fused Monte Carlo kernel (C++
+    and WGSL), the lock-free multi-core backend, the wheel and exact probabilities, the data reader, dates and files, the
+    report page.
+  - `web.cpp`: a thin WebAssembly wrapper the report calls to simulate UK Lotto's wheel on the viewer's device, on the
+    CPU or on WebGPU; both give the same histograms.
 - `results/assimilation.json`: the results, including the wheel's round-by-round record over the last six months
-  (the report's "Last 6 months" tab) and the conditional rules' tables; `results/report.html`, the report;
-  `results/exports/`: `wheel_app.txt` and `wheel.csv` (the wheel's lines) and `lotto_sim.wasm`.
+  (the report's "Last 6 months" tab) and the conditional rules' tables; `results/euromillions.json`, the same for each of
+  EuroMillions' pools and the play; `results/report.html`, the report on both; `results/exports/`: `wheel_app.txt` and
+  `wheel.csv` (the wheel's lines), `euromillions_app.txt` and `euromillions.csv` (the play's) and `lotto_sim.wasm`.
 - `tests/web_sim_check.js`: the report in headless Chromium (Playwright), served as Pages serves it: no page errors,
-  the simulator's WebAssembly and WebGPU give the same histograms, the Conditional tab shows every rule.
+  the simulator's WebAssembly and WebGPU give the same histograms, the Conditional tab shows every rule, and the
+  EuroMillions tab its play, its six months, its years and both pools.
 
 ## Running
 
 ```sh
-docker build --network=host --target native --output type=local,dest=sim/bin sim       # sim/bin/assimilate, fetch, tests (static)
+docker build --network=host --target native --output type=local,dest=sim/bin sim       # sim/bin/assimilate, euromillions, fetch, tests (static)
 docker build --network=host --target web --output type=local,dest=results/exports sim  # lotto_sim.wasm
 ./sim/bin/fetch                         # append the new nights to data/uk_lotto_full.csv
+./sim/bin/fetch --game euromillions     # and to data/euromillions_full.csv
 ./sim/bin/assimilate                    # results/assimilation.json, the exports and results/report.html, then the check
+./sim/bin/euromillions                  # the same for EuroMillions: results/euromillions.json, its exports, the report
 ./sim/bin/tests                         # the tests (names as arguments run only those)
 node tests/web_sim_check.js             # the report in a browser
 ```
 
 Or with g++ alone: `g++ -std=c++20 -O3 -march=x86-64-v2 -Wall -Wextra -Werror -pthread -o sim/bin/assimilate
-sim/assimilate.cpp`, and the same for `fetch` and `tests`. `./sim/bin/assimilate --only-report 1` rebuilds the
+sim/assimilate.cpp`, and the same for `fetch`; `euromillions` and `tests` also take `sim/euro_main.cpp
+sim/euro_stars.cpp`. `./sim/bin/assimilate --only-report 1` rebuilds the
 report from the results as they are.
 
 Merging to `main` publishes the report to GitHub Pages (`.github/workflows/pages.yml`).
 
-After every draw night it runs by itself (`.github/workflows/next-draw.yml`, Wednesday and Saturday at 22:41 UTC, and
-again the next morning at 07:13 UTC). It builds the C++, fetches the new draws from lottery.co.uk, reruns the whole
-pipeline, which checks itself, and runs the tests. It then commits the data and results to `main` and republishes
-the report. Each run's page in the Actions tab summarises the night: the new draws, how the wheel did on them and the
-next wheel. A failed run commits nothing, and GitHub emails the failure. To run it by hand, use "Run workflow" in the
-Actions tab; tick "force" to rerun without new draws.
+After every draw night it runs by itself (`.github/workflows/next-draw.yml`: Tuesday and Friday for EuroMillions,
+Wednesday and Saturday for UK Lotto, at 22:41 UTC, and again the next morning at 07:13 UTC). It builds the C++, fetches
+both games' new draws from lottery.co.uk, reruns the whole pipeline of the game that was drawn, which checks itself, and
+runs the tests. It then commits the data and results to `main` and republishes the report. Each run's page in the
+Actions tab summarises the night: the new draws, how the wheel or the play did on them and the next one. A failed run
+commits nothing, and GitHub emails the failure. To run it by hand, use "Run workflow" in the Actions tab; tick "force"
+to rerun both games without new draws.

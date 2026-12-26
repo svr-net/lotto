@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
-# Builds the native programs (assimilate, fetch, tests) and the browser simulator on Alpine. The toolchain layer is
-# cached, so only the compile steps rerun when a source changes.
+# Builds the native programs (assimilate, euromillions, fetch, tests) and the browser simulator on Alpine. The toolchain
+# layer is cached, so only the compile steps rerun when a source changes.
 #
 #   native programs: docker build --network=host --target native --output type=local,dest=sim/bin sim
 #   browser build:   docker build --network=host --target web --output type=local,dest=results/exports sim
@@ -13,19 +13,17 @@ RUN --mount=type=cache,target=/var/cache/apk,sharing=locked \
     --mount=type=secret,id=ca,target=/etc/ssl/certs/ca-certificates.crt,required=false \
     apk add g++ clang lld wasi-libc wasi-libcxx wasi-compiler-rt
 WORKDIR /src
-COPY kernel.hpp .
 
 FROM toolchain AS native-build
-COPY data.hpp models.hpp threads.hpp assimilate.hpp drawmap.hpp nn.hpp radix.hpp reverse.hpp conditional.hpp pipeline.hpp sources.hpp \
-     assimilate.cpp fetch.cpp tests.cpp ./
-RUN for p in assimilate fetch tests; do \
-      g++ -std=c++20 -O3 -march=x86-64-v2 -Wall -Wextra -Werror -pthread -static -o $p $p.cpp || exit 1; done
+COPY *.hpp *.cpp ./
+RUN build() { g++ -std=c++20 -O3 -march=x86-64-v2 -Wall -Wextra -Werror -pthread -static -o "$1" "$1.cpp" $2; }; \
+    build fetch && build assimilate && build euromillions "euro_main.cpp euro_stars.cpp" && build tests "euro_main.cpp euro_stars.cpp"
 
 FROM scratch AS native
-COPY --from=native-build /src/assimilate /src/fetch /src/tests /
+COPY --from=native-build /src/assimilate /src/euromillions /src/fetch /src/tests /
 
 FROM toolchain AS web-build
-COPY web.cpp .
+COPY games.hpp kernel.hpp web.cpp ./
 RUN clang++ --target=wasm32-wasi --sysroot=/usr/share/wasi-sysroot -std=c++20 -O3 -Wall -Wextra -Werror \
       -fno-exceptions -fno-rtti -mexec-model=reactor -Wl,--strip-all -o lotto_sim.wasm web.cpp && ls -l lotto_sim.wasm
 

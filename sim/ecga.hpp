@@ -32,6 +32,7 @@
 #include "conditional.hpp"
 #include "jet.hpp"
 
+namespace GAME {
 namespace ecga {
 constexpr int D = C_TOGETHER, NK = 3;  // the rules before the night; the grades
 constexpr int I_S1 = NK * D, I_D2 = I_S1 + 1, I_D3 = I_S1 + 2, I_K = I_S1 + 3, I_G = I_S1 + 4, I_R = I_S1 + 5, NP = I_S1 + 6;  // anchors, then the rest
@@ -230,3 +231,4 @@ struct EcgaWheel {
     void release() { history.clear(); history.shrink_to_fit(); drawn.clear(); drawn.shrink_to_fit(); }  // the history once the run is over
     template <class F> double mean(F f) const { double s = 0; for (auto& m : models) s += f(m); return s / models.size(); }
 };
+}  // namespace GAME
