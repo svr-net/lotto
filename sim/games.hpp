@@ -10,6 +10,7 @@
 //   SHORT, LONG   the windows of the recent and the long count, in rounds: a number comes about 2 and 10 times in them
 //   NUMBERS, ORDER, OTHER, OTHERS   its columns in the game's CSV: the first of its numbers, of its balls as drawn, and
 //                 of the round's OTHERS balls outside this pool (rule OTHER_RULE of conditional.hpp)
+//   RECALIBRATE   the recalibration trial beside the wheel (recalibrate.hpp): its prior's standard deviation; 0: no trial
 //   FIRST_DRAW    the draw from which the pool has had these sizes; DAYS its draw days (0 = Sunday)
 #pragma once
 #ifndef GAME
@@ -24,6 +25,7 @@ constexpr int DESIGN[LINES][PICK] = {{0, 1, 6, 10, 12, 14}, {0, 2, 4, 9, 10, 11}
     {2, 6, 9, 11, 13, 14}};
 constexpr int PRICE = 2, PAY[PICK + 1] = {0, 0, 2, 30, 140, 1750, 0};  // 2 matches: a free Lucky Dip
 constexpr int SHORT = 20, LONG = 100, OTHERS = 1, FIRST_DRAW = 2066, DAYS[2] = {3, 6};
+constexpr double RECALIBRATE = 0;
 constexpr const char *NUMBERS = "n1", *ORDER = "d1", *OTHER = "bonus", *OTHER_RULE = "bonus";
 }  // namespace lotto
 
@@ -33,6 +35,7 @@ constexpr int DESIGN[LINES][PICK] = {{3, 7, 8, 9, 11}, {1, 5, 6, 9, 11}, {2, 4, 
     {0, 5, 6, 7, 10}, {2, 4, 5, 8, 10}, {1, 3, 6, 8, 10}, {0, 1, 3, 5, 9}, {0, 1, 2, 4, 8}, {2, 3, 4, 6, 7}};  // lines l and l + 6 share one number: they take the same two stars
 constexpr int PRICE = 0, PAY[PICK + 1] = {};
 constexpr int SHORT = 20, LONG = 100, OTHERS = 2, FIRST_DRAW = 1, DAYS[2] = {2, 5};
+constexpr double RECALIBRATE = 0;
 constexpr const char *NUMBERS = "n1", *ORDER = "d1", *OTHER = "s1", *OTHER_RULE = "star last";
 }  // namespace euro_main
 
@@ -41,5 +44,6 @@ constexpr int POOL = 12, PICK = 2, SET = 4, LINES = 6, HIT = 2, LINE = 2;
 constexpr int DESIGN[LINES][PICK] = {{0, 1}, {2, 3}, {0, 2}, {1, 3}, {0, 3}, {1, 2}};  // every pair of the 4
 constexpr int PRICE = 0, PAY[PICK + 1] = {};
 constexpr int SHORT = 12, LONG = 60, OTHERS = 5, FIRST_DRAW = 941, DAYS[2] = {2, 5};
+constexpr double RECALIBRATE = 0.3;
 constexpr const char *NUMBERS = "s1", *ORDER = "e1", *OTHER = "n1", *OTHER_RULE = "main last";
 }  // namespace euro_stars

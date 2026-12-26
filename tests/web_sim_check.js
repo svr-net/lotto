@@ -1,7 +1,7 @@
 // The report in headless Chromium, served as pages.yml assembles the site from results/ (report.html as index.html,
 // results/*.json and results/exports/* under data/): no page errors; the simulator's WebAssembly (run_cpu) and WebGPU
 // (SwiftShader) fill the same histograms word for word, and its button fills the table; the tabs are the two games and
-// About; both games have the same sections, each showing its play, record and every pool's tables as the results have them.
+// About; both games have the same sections (EuroMillions also its stars' trial), each showing its play, record and every pool's tables as the results have them.
 // Exits 1 if a check fails.
 //
 //   node tests/web_sim_check.js
@@ -79,7 +79,11 @@ server.listen(0, "127.0.0.1", async () => {
           pick.value = [...pick.options].find((o) => o.value !== pick.value).value; pick.onchange(); ok &&= q(".cells").textContent !== first;
           pick.value = "pair together"; pick.onchange(); out[name] = ok && q(".cells thead").textContent.includes("Pairs × draws");
         }
-        out.sections = [...root.querySelectorAll("h2, h3")].map((h) => h.textContent).join("|");
+        if (id === "euromillions") {  // the stars' trial, its next draw first
+          const T = D.euromillions.stars_trial, small = [...root.querySelectorAll("#trial-table tbody tr:first-child .ball")].map((b) => +b.textContent).join();
+          out.trial = rows("#trial-table") === T.rounds.length + 1 && small === [...T.next.played, ...T.next.recalibrated].join() && T.next.played.join() === g.next.stars.join();
+        }
+        out.sections = [...root.querySelectorAll("h2, h3")].filter((h) => !h.closest("#trial")).map((h) => h.textContent).join("|");
         return out;
       }, id);
       for (const [what, ok] of Object.entries(games[id])) check(ok, `${id}: ${what} is not as the results have it`);

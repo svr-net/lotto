@@ -8,8 +8,8 @@ PoolStudy study_pool(const Config& C) {
     const Study S = study(R, C, *be); PoolStudy out;
     char* text = nullptr; size_t n = 0; FILE* f = open_memstream(&text, &n);
     write_results(f, C, be->name(), R, S); std::fclose(f); out.results.assign(text, n); std::free(text);
-    for (auto& p : S.real.played) out.played.push_back({p.date, p.machine, p.ball_set, p.draw, p.set});
-    out.next_night = S.real.next_night; out.next = S.real.next15;
+    for (auto& p : S.real.played) out.played.push_back({p.date, p.machine, p.ball_set, p.draw, p.set, p.trial});
+    out.next_night = S.real.next_night; out.next = S.real.next15; out.next_trial = S.real.next_trial;
     return out;
 }
 std::vector<uint64_t> lines_of(uint64_t set) { return wheel_of(set).lines; }

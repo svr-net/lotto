@@ -57,7 +57,7 @@
 #include <memory>
 
 #include "conditional.hpp"
-#include "ecga.hpp"
+#include "recalibrate.hpp"
 #include "nn.hpp"
 #include "radix.hpp"
 #include "report.hpp"
@@ -116,7 +116,7 @@ inline Calib calibrate_(const Tally& T, double p4, uint64_t seed) {
     return c;
 }
 struct Played {  // one real round as the wheel played it: chosen before the night, scored after
-    std::string date; std::string machine, ball_set; Mask draw, set; int best = 0, money = 0, paid = 0, slot = 0;  // paid: lines that won a prize
+    std::string date; std::string machine, ball_set; Mask draw, set, trial; int best = 0, money = 0, paid = 0, slot = 0;  // paid: lines that won a prize
 };
 struct WheelTotals {  // the wheel over a stretch of rounds; paid: rounds in which some line won
     int rounds = 0, caught = 0, hits4 = 0, line3 = 0, money = 0, paid = 0;
@@ -141,7 +141,7 @@ struct Outcome {
     Tally ct[CEXPERTS];            // each conditional expert walk-forward: its log score against fair, its top 15's 4+ rounds
     double cond_on[CRULES] = {};   // each rule's chance that its cells differ, summed over the scored nights
     int rounds = 0, nights = 0; std::string first_night, last_night;
-    Mask next15 = 0; std::string next_night; std::array<double, POOL> next_q{};  // the next wheel; the mixture's ball probabilities then
+    Mask next15 = 0, next_trial = 0; std::string next_night; std::array<double, POOL> next_q{};  // the next wheel; the mixture's ball probabilities then
 };
 
 // raw features of every number from the draws before round t0 (Mlp::F per number); scaled later by running statistics
@@ -192,6 +192,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
     double lw_net[NETS] = {}, lw_rad[EXPERTS] = {}, lw_mac[NMAC] = {}, lw_cond[CEXPERTS] = {}, lw[PARTS] = {};  // equal priors throughout
     Conditional cond;  // P(drawn | condition), learned on every real round
     EcgaWheel geo;     // the wheel: conditional variance in an elliptic conformal geometry
+    Recalibration recal;  // the trial beside it (0: none), recorded only
     std::vector<HypState> hyps; for (int h : MAC) hyps.emplace_back(h);
     std::vector<ContextModel> ctx; for (int h = 0; h <= PAIR; h++) ctx.emplace_back(h);
     std::vector<std::vector<std::string>> prev(PAIR + 1);  // last night's groups, per kind
@@ -284,8 +285,9 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         };
 
         const Mask wheel15 = geo.wheel(cond, cctx);  // the wheel tonight, before its rounds, over the forecast of its schedule
+        const Mask trial = RECALIBRATE > 0 ? recal.set(geo) : 0;
         if (next) {
-            out.next15 = wheel15;
+            out.next15 = wheel15; out.next_trial = trial;
             out.next_night = night;
             out.next_q = marginal(wm[PARTS]);
             break;
@@ -327,7 +329,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             out.last_night = R[t0].date; out.nights++; out.rounds += t1 - t0;
             const Wheel ww = wheel_of(wheel15);  // the wheel, each round as it would have played
             for (int t = t0; t < t1; t++) {
-                Played pl{R[t].date, R[t].machine, R[t].ball_set, R[t].draw, wheel15, 0, 0, 0, t - t0};
+                Played pl{R[t].date, R[t].machine, R[t].ball_set, R[t].draw, wheel15, trial, 0, 0, 0, t - t0};
                 for (Mask l : ww.lines) { const int k = std::popcount(R[t].draw & l); pl.money += PAY[k]; pl.paid += PAY[k] > 0; pl.best = std::max(pl.best, k); }
                 out.wheel.add(pl);
                 out.played.push_back(pl);
@@ -367,6 +369,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         for (auto& lm : lpm) for (int j = 0; j < NMAC; j++) lw_mac[j] += lm[j];
         for (auto& lc : lpc) for (int e = 0; e < CEXPERTS; e++) lw_cond[e] += lc[e];
         if (scored) for (int r = 0; r < CRULES; r++) out.cond_on[r] += cdiffer[r];
+        if (RECALIBRATE > 0) recal.learn(geo, R, t0, t1);
         geo.learn(R, t0, t1);
         cond.learn(R, t0, t1);
         std::vector<Order> night_orders; for (int t = t0; t < t1; t++) night_orders.push_back(R[t].order);

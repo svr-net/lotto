@@ -25,11 +25,11 @@ struct Config {  // compute budget only, likewise
     }
 };
 
-struct PoolRound { std::string date, machine, ball_set; uint64_t draw, set; };  // a scored round: the balls drawn, the set chosen before its night (bit n - 1: number n)
+struct PoolRound { std::string date, machine, ball_set; uint64_t draw, set, trial; };  // a scored round: the balls drawn, the set and the recalibration trial's chosen before its night (bit n - 1: number n; no trial: 0)
 struct PoolStudy {
     std::string results;             // everything the engine learned and scored, as JSON
     std::vector<PoolRound> played;
-    std::string next_night; uint64_t next = 0;  // the set for the night after the last draw
+    std::string next_night; uint64_t next = 0, next_trial = 0;  // the set, and the trial's, for the night after the last draw
 };
 // Each pool's engine, compiled in its own file (euro_main.cpp, euro_stars.cpp)
 #define POOL_ENGINE(pool) namespace pool { PoolStudy study_pool(const Config& C); std::vector<uint64_t> lines_of(uint64_t set); }
