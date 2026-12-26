@@ -321,7 +321,7 @@ function showGame(id, g) {
   say("recentNote", `Highlighted numbers${S ? " and stars" : ""} were among those chosen for that draw. This is what today's method would have played, not a record of tickets bought. Best line: ${S ? "numbers + stars on the line that won the most" : "the most numbers any one line matched"}. Paid: lines that won a prize. Net subtracts the ${gbp(cost, g.pence)} the ${lines} lines cost. Beside the date: machine / ball set.`);
 
   q(".years").innerHTML = table(["Year", "Draws", "Caught", `4+ of ${g.set}`, "3+ line", ...only("Stars", "Both stars"), "Paid", "Cost", "Prizes", "Net"], [...Object.entries(g.years), ["All", g.wheel]].map(([y, t]) =>
-    tr([y, count(t.rounds), count(t.caught), t.hits4, t.line3, ...only(count(t.caught_stars), t.stars2), t.paid, gbp(t.cost), gbp(t.prizes), gbp(t.prizes - t.cost)], y === "All" ? "ens" : "")));
+    tr([y, count(t.rounds), count(t.caught), t.hits4, t.line3, ...(S ? [count(t.caught_stars), t.stars2] : []), t.paid, gbp(t.cost), gbp(t.prizes), gbp(t.prizes - t.cost)], y === "All" ? "ens" : "")));
   say("yearsNote", `Caught: drawn numbers among the ${g.set}.${S ? ` Stars: drawn stars among the ${S}.` : ""} Paid: draws in which some line won a prize.`);
 
   const first = Object.values(g.pools)[0].results;
