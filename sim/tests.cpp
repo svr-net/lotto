@@ -123,6 +123,9 @@ static void euromillions_play(const std::vector<Round>&, const std::string& csv,
     const std::string summary = text_of([&](FILE* s) { euromillions::write_summary(s, P, P.draws.back().no - 1); });
     CHECK(summary.find("| " + std::to_string(P.draws.back().no) + " |") != std::string::npos);
     CHECK(P.numbers.next_night == next_euromillions(P.draws.back().date));
+    // the recalibration trial: 4 stars beside the play's at every draw, none for the numbers
+    CHECK(std::all_of(P.stars.played.begin(), P.stars.played.end(), [](auto& r) { return std::popcount(r.trial) == 4; }));
+    CHECK(P.numbers.next_trial == 0 && std::popcount(P.stars.next_trial) == 4);
     // the lines: 4 of the 12 always put 3 on one, and every pair of the 4 stars is on two
     std::vector<Mask> numbers; std::map<Mask, int> pairs; for (auto& l : P.next) { numbers.push_back(l.numbers); pairs[l.stars]++; }
     CHECK(any_four_put_three_on_a_line(P.numbers.next, numbers) && pairs.size() == 6);

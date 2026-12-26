@@ -134,6 +134,15 @@ struct Model {
             s[i] = sc.v; if (h) h[i] = sc.d;
         }
     }
+    // number i's score back through the kernel to the parameters t: g times its derivatives (h, the kernel's) added to grad
+    static void chain(const Enc& e, const std::array<double, NP>& t, const H& h, int i, double g, std::array<double, NP>& grad) {
+        for (int k = 0; k < NK; k++) {
+            const double gq = g * h[HQ[k]], gp = g * h[HP[k]], gt = k ? 0 : g * h[H_T1];
+            for (int r = 0; r < D; r++) { const double p = t[k * D + r]; grad[k * D + r] += -2 * (e.x[k][i][r] - p) * gq + 2 * p * gp - 2 * e.v[i][r] * gt; }
+        }
+        grad[I_K] += g * h[H_K]; grad[I_S1] += g * h[H_S1]; grad[I_D2] += g * h[H_D2];
+        grad[I_D3] += g * h[H_D3]; grad[I_G] += g * h[H_G]; grad[I_R] += g * h[H_R];
+    }
     void scores(const Enc& e, std::array<double, POOL>& s) const { kernel(e, avg, s, nullptr); }  // from the running average
     // One night at the parameters being learned: its task, dispersion and floor losses into L, and their gradient,
     // weighted by w, added to grad
@@ -161,14 +170,7 @@ struct Model {
             if (vt < TAU2) G[i] -= w[2] * 2 * (TAU2 - vt) * 2 * (s[i] - mean) / POOL;
         }
         L[0] = task / nd; L[1] = disp / nd; L[2] = fl;
-        for (int i = 0; i < POOL; i++) {  // back through the kernel
-            for (int k = 0; k < NK; k++) {
-                const double gq = G[i] * h[i][HQ[k]], gp = G[i] * h[i][HP[k]], gt = k ? 0 : G[i] * h[i][H_T1];
-                for (int r = 0; r < D; r++) { const double p = th[k * D + r]; grad[k * D + r] += -2 * (e.x[k][i][r] - p) * gq + 2 * p * gp - 2 * e.v[i][r] * gt; }
-            }
-            grad[I_K] += G[i] * h[i][H_K]; grad[I_S1] += G[i] * h[i][H_S1]; grad[I_D2] += G[i] * h[i][H_D2];
-            grad[I_D3] += G[i] * h[i][H_D3]; grad[I_G] += G[i] * h[i][H_G]; grad[I_R] += G[i] * h[i][H_R];
-        }
+        for (int i = 0; i < POOL; i++) chain(e, th, h[i], i, G[i], grad);
     }
     void train(const std::vector<std::unique_ptr<Enc>>& he, const std::vector<std::vector<Mask>>& hd, std::mt19937_64& rng) {
         std::uniform_int_distribution<size_t> pick(0, he.size() - 1);
@@ -210,12 +212,16 @@ struct EcgaWheel {
     std::vector<std::unique_ptr<ecga::Enc>> history; std::vector<std::vector<Mask>> drawn;
     std::unique_ptr<ecga::Enc> tonight = std::make_unique<ecga::Enc>();
     EcgaWheel() { for (int k = 0; k < ecga::MODELS; k++) rng.emplace_back(1000 + k); }
-    // tonight's wheel, before its rounds: the 15 highest sums of the models' standardised scores
+    // tonight's wheel, before its rounds
     Mask wheel(const Conditional& c, const Dist* cx) {
         ecga::encode(c, cx, *tonight);
+        return vote([&](int k, auto& s) { models[k].scores(*tonight, s); });
+    }
+    // the 15 highest sums of the models' standardised scores; score(k, s) fills s with model k's
+    template <class F> Mask vote(F score) const {
         std::array<double, POOL> q{}, s;
         for (int k = ecga::MODELS - 1; k >= 0; k--) {
-            models[k].scores(*tonight, s);
+            score(k, s);
             double m = 0, v = 0; for (double x : s) m += x; m /= POOL; for (double x : s) v += (x - m) * (x - m);
             const double sd = std::sqrt(v / POOL) + 1e-12; for (int i = 0; i < POOL; i++) q[i] += (s[i] - m) / sd;
         }

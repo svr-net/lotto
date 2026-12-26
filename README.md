@@ -148,3 +148,5 @@ runs the tests. It then commits the data and results to `main` and republishes t
 Actions tab summarises the night: the new draws, how the wheel or the play did on them and the next one. A failed run
 commits nothing, and GitHub emails the failure. To run it by hand, use "Run workflow" in the Actions tab; tick "force"
 to rerun both games without new draws.
+  - `recalibrate.hpp`: a trial beside the Lucky Stars, the wheel's parameters recalibrated by solving backwards from the draws;
+    recorded on every new draw (`stars_trial` in the results, EuroMillions' tab) and never played.

@@ -72,6 +72,18 @@ struct Play {
     Play(const Play&) = delete;  // the record points into the draws
 };
 
+// The Lucky Stars' recalibration trial (recalibrate.hpp) beside the play's stars: every draw from TRIAL_FROM on, the first
+// after the trial was set up, and the next draw's two sets
+constexpr const char* TRIAL_FROM = "2026-12-29";
+inline void write_trial(FILE* f, const PoolStudy& stars) {
+    std::fprintf(f, "{\"from\": \"%s\", \"next\": {\"played\": %s, \"recalibrated\": %s}, \"rounds\": [", TRIAL_FROM, mask_json(stars.next).c_str(), mask_json(stars.next_trial).c_str());
+    const char* sep = "\n"; for (auto& r : stars.played) if (r.date >= TRIAL_FROM) {
+        std::fprintf(f, "%s {\"date\": \"%s\", \"drawn\": %s, \"played\": %s, \"recalibrated\": %s}", sep, r.date.c_str(), mask_json(r.draw).c_str(), mask_json(r.set).c_str(), mask_json(r.trial).c_str());
+        sep = ",\n";
+    }
+    std::fprintf(f, "]}");
+}
+
 inline void write_results(FILE* f, const Play& P) {
     std::fprintf(f, "{\n\"price\": %.2f, \"last_draw\": \"%s\", \"draws_total\": %zu,\n\"wheel\": {", PRICE, P.draws.back().date.c_str(), P.draws.size());
     P.total.write(f, P.next.size());
@@ -87,7 +99,8 @@ inline void write_results(FILE* f, const Play& P) {
     }
     std::fprintf(f, "]},\n\"next\": {\"night\": \"%s\", \"numbers\": %s, \"stars\": %s, \"lines\": [", P.numbers.next_night.c_str(), mask_json(P.numbers.next).c_str(), mask_json(P.stars.next).c_str());
     sep = ""; for (auto& l : P.next) { std::fprintf(f, "%s{\"numbers\": %s, \"stars\": %s}", sep, mask_json(l.numbers).c_str(), mask_json(l.stars).c_str()); sep = ", "; }
-    std::fprintf(f, "]},\n\"main\": %s,\n\"lucky_stars\": %s}\n", P.numbers.results.c_str(), P.stars.results.c_str());
+    std::fprintf(f, "]},\n\"stars_trial\": "); write_trial(f, P.stars);
+    std::fprintf(f, ",\n\"main\": %s,\n\"lucky_stars\": %s}\n", P.numbers.results.c_str(), P.stars.results.c_str());
 }
 inline void write_exports(const std::string& dir, const Play& P) {  // the lines for entering in the app, and as CSV
     FILE *a = create(dir + "/euromillions_app.txt"), *c = create(dir + "/euromillions.csv");
@@ -116,6 +129,7 @@ inline std::vector<std::string> check_run(const Play& P, const std::string& resu
     const std::string& night = P.numbers.next_night;
     if (!(night > P.draws.back().date) || night != P.stars.next_night) bad.push_back("the play is for " + night + " (its stars " + P.stars.next_night + ") after the draw of " + P.draws.back().date);
     if (std::popcount(P.numbers.next) != 12 || std::popcount(P.stars.next) != 4) bad.push_back("the play is on " + mask_json(P.numbers.next) + " and stars " + mask_json(P.stars.next));
+    if (std::popcount(P.stars.next_trial) != 4) bad.push_back("the recalibrated stars are " + mask_json(P.stars.next_trial));
     if (P.next.size() != 12) bad.push_back("the play has " + std::to_string(P.next.size()) + " lines");
     for (auto& l : P.next) if (std::popcount(l.numbers) != 5 || std::popcount(l.stars) != 2 || l.numbers & ~P.numbers.next || l.stars & ~P.stars.next) bad.push_back("a line is " + mask_json(l.numbers) + " + " + mask_json(l.stars));
     if (P.record.size() != P.numbers.played.size() || P.record.size() != P.stars.played.size()) bad.push_back("the pools scored different draws");
