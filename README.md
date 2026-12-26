@@ -4,7 +4,7 @@ One 15-number wheel for the UK Lotto (6 from 59), and one play of 12 numbers and
 50 and 2 from 12): the conditional rules' means and variances encoded in an elliptic conformal geometry and learned
 walk-forward with forward differentials, beside the forecasts of a particle filter, neural networks, radix digits and a
 reverse-engineered machine, all learned from every real draw and scored walk-forward. The report is published at
-https://svr-net.github.io/lotto/, EuroMillions in its own tab.
+https://svr-net.github.io/lotto/, with a tab for each game and an About tab that explains everything on the page.
 
 Everything is C++: the pipeline, the fetcher, the run's check, the report and the tests.
 
@@ -88,7 +88,7 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
     weighs), so rules are combined only as far as the draws support them. On fair simulated draws multiplying every
     lift (naive Bayes) loses about 80 nats; this, under one. The rules are weighted by their real predictions, the
     combined log-lift is a network input, and every rule's cells, with exact tests adjusted for multiple comparisons,
-    are the report's "Conditional" tab, beside the ball-position and same-night families.
+    are in the results and on the game's tab of the report.
   - `ecga.hpp`, `jet.hpp`: the wheel, adaptive conditional variance encoding in an elliptic conformal geometry.
     For every rule before the night and every number, the cell's conditional mean and variance of the log rate (exact
     for its Beta posterior; the machine, ball set and pairing averaged over the night's schedule forecast, with the law
@@ -114,12 +114,12 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
   - `web.cpp`: a thin WebAssembly wrapper the report calls to simulate UK Lotto's wheel on the viewer's device, on the
     CPU or on WebGPU; both give the same histograms.
 - `results/assimilation.json`: the results, including the wheel's round-by-round record over the last six months
-  (the report's "Last 6 months" tab) and the conditional rules' tables; `results/euromillions.json`, the same for each of
+  and by year, and the conditional rules' tables; `results/euromillions.json`, the same for each of
   EuroMillions' pools and the play; `results/report.html`, the report on both; `results/exports/`: `wheel_app.txt` and
   `wheel.csv` (the wheel's lines), `euromillions_app.txt` and `euromillions.csv` (the play's) and `lotto_sim.wasm`.
 - `tests/web_sim_check.js`: the report in headless Chromium (Playwright), served as Pages serves it: no page errors,
-  the simulator's WebAssembly and WebGPU give the same histograms, the Conditional tab shows every rule, and the
-  EuroMillions tab its play, its six months, its years and both pools.
+  the simulator's WebAssembly and WebGPU give the same histograms, both games' tabs have the
+  same sections and show their play, record and tables as the results have them, and About is there.
 
 ## Running
 

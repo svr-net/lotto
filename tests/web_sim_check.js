@@ -1,8 +1,8 @@
 // The report in headless Chromium, served as pages.yml assembles the site from results/ (report.html as index.html,
 // results/*.json and results/exports/* under data/): no page errors; the simulator's WebAssembly (run_cpu) and WebGPU
-// (SwiftShader) fill the same histograms word for word, and its button fills the table; the Conditional tab shows
-// every rule, a rule's cells when one is picked (a rule of ties too), and the families; the EuroMillions tab shows its
-// play, its last six months and years as the results have them, and both pools. Exits 1 if a check fails.
+// (SwiftShader) fill the same histograms word for word, and its button fills the table; the tabs are the two games and
+// About; both games have the same sections, each showing its play, record and every pool's tables as the results have them.
+// Exits 1 if a check fails.
 //
 //   node tests/web_sim_check.js
 const http = require("http"), fs = require("fs"), path = require("path");
@@ -30,7 +30,7 @@ server.listen(0, "127.0.0.1", async () => {
   try {
     const p = await b.newPage(), errors = [];
     p.on("pageerror", (e) => errors.push(e.message));
-    await p.goto(`http://127.0.0.1:${server.address().port}/index.html?sim=webgpu#next`);
+    await p.goto(`http://127.0.0.1:${server.address().port}/index.html?sim=webgpu#lotto`);
     const runs = await p.evaluate(async () => {
       const { k, device } = await window.lottoSim.load();
       const n = D.assimilation.real.next.lines.length, out = [];  // load() staged the wheel's lines and the model's weights
@@ -60,43 +60,35 @@ server.listen(0, "127.0.0.1", async () => {
     const table = await p.$$eval("#sim-table tbody tr", (rows) => rows.length);
     check(table === 6, `the simulator's table has ${table} rows, not 6 (${await p.textContent("#sim-status")})`);
 
-    await p.click('#tabs a[href="#conditional"]');
-    await p.locator("#cond-section").waitFor({ state: "visible", timeout: 10000 }).catch(() => {});  // the tab switches on hashchange
-    const C = await p.evaluate(() => {
-      const rows = (s) => document.querySelectorAll(s + " tbody tr").length, pick = $("#cond-pick"), first = $("#cond-cells tbody").textContent;
-      pick.value = [...pick.options].find((o) => o.value !== pick.value).value; pick.dispatchEvent(new Event("change"));
-      return { visible: $("#cond-section").offsetParent !== null, rules: rows("#cond-rules"), expected: Object.keys(D.assimilation.real.conditional.rules).length,
-               cells: rows("#cond-cells"), changed: $("#cond-cells tbody").textContent !== first, families: rows("#cond-family"),
-               model: $("#cond-model").textContent.length,
-               tie: (pick.value = "triplet together", pick.dispatchEvent(new Event("change")), [rows("#cond-cells"), $("#cond-cells thead").textContent]) };
-    });
-    check(C.visible, "the Conditional tab does not show");
-    check(C.rules === C.expected, `${C.rules} rules in the table, not ${C.expected}`);
-    check(C.cells > 0 && C.changed, "picking a rule does not show its cells");
-    check(C.tie[0] > 0 && C.tie[1].includes("Triplets × rounds"), "picking a rule of ties does not show its cells");
-    check(C.families === 2, `${C.families} families, not 2`);
-    check(C.model > 0, "no text on the conditional part in the model");
-
-    await p.click('#tabs a[href="#euromillions"]');
-    await p.locator("#em-play").waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
-    const E = await p.evaluate(() => {
-      const rows = (s) => document.querySelectorAll(s + " tbody tr").length, D2 = D.euromillions, pool = $("#em-pool");
-      const nums = (s) => [...document.querySelectorAll(s)].map((b) => +b.textContent), flat = (ls) => ls.flatMap((l) => [...l.numbers, ...l.stars]);
-      const same = (a, b) => a.join() === b.join(), pools = {};
-      for (const name of ["main", "lucky_stars"]) {
-        pool.value = name; pool.dispatchEvent(new Event("change")); const R = D2[name].real;
-        pools[name] = rows("#em-forecasts") === Object.keys(R.models).length + 1 && rows("#em-rules") === Object.keys(R.conditional.rules).length && rows("#em-cells") > 0 && rows("#em-reverse") > 0 && rows("#em-planted") === D2[name].validation.length;
-      }
-      return { visible: $("#em-play").offsetParent !== null, hidden: $("#wheel").offsetParent === null, title: [...document.querySelectorAll("h1")].filter((h) => h.offsetParent).map((h) => h.textContent),
-               play: same(nums("#em-nums .ball"), flat([D2.next])) && same(nums("#em-lines .ball"), flat(D2.next.lines)),
-               months: rows("#em-recent") === D2.recent.rounds.length, years: rows("#em-years") === Object.keys(D2.years).length + 1, pools };
-    });
-    check(E.visible && E.hidden && E.title.length === 1 && E.title[0].includes("EuroMillions"), "the EuroMillions tab does not show on its own");
-    check(E.play, "the EuroMillions play is not the results'");
-    check(E.months && E.years, "the EuroMillions record is not the results'");
-    check(E.pools.main && E.pools.lucky_stars, "a EuroMillions pool's tables are not complete");
+    check((await p.$$eval("#tabs a", (a) => a.map((x) => x.textContent))).join() === "UK Lotto,EuroMillions,About", "the tabs are not the two games and About");
+    const games = {};
+    for (const id of ["lotto", "euromillions"]) {  // both games in the same shape, each table as its results have it
+      await p.click(`#tabs a[href="#${id}"]`);
+      await p.locator(`main[data-tab="${id}"]`).waitFor({ state: "visible", timeout: 10000 }).catch(() => {});  // the tab switches on hashchange
+      games[id] = await p.evaluate((id) => {
+        const g = GAMES[id], root = document.querySelector(`main[data-tab="${id}"]`), q = (s) => root.querySelector(s), rows = (s) => root.querySelectorAll(s + " tbody tr").length;
+        const nums = (s) => [...root.querySelectorAll(s)].map((b) => +b.textContent).join(), flat = (ls) => ls.flatMap((l) => [...l.numbers, ...(l.stars || [])]).join();
+        const years = Object.values(g.years), total = (k) => years.reduce((s, y) => s + y[k], 0), out = {};
+        out.alone = [...document.querySelectorAll("main")].filter((m) => m.offsetParent).length === 1 && q("h1").textContent.includes(g.name);
+        out.play = nums(".nums .ball") === flat([g.next]) && nums(".lines .ball") === flat(g.next.lines);
+        out.record = rows(".recent") === g.recent.length && rows(".years") === years.length + 1;
+        out.totals = ["rounds", "caught", "hits4", "line3", "paid", "prizes", "cost"].every((k) => Math.abs(total(k) - g.wheel[k]) < 0.01);
+        for (const [name, { results }] of Object.entries(g.pools)) {
+          q(".pool").value = name; q(".pool").onchange(); const R = results.real, first = q(".cells").textContent, pick = q(".pick");
+          let ok = rows(".forecasts") === Object.keys(R.models).length + 1 && rows(".rules") === Object.keys(R.conditional.rules).length && rows(".cells") > 0 && rows(".reverse") > 0 && rows(".planted") === results.validation.length;
+          pick.value = [...pick.options].find((o) => o.value !== pick.value).value; pick.onchange(); ok &&= q(".cells").textContent !== first;
+          pick.value = "pair together"; pick.onchange(); out[name] = ok && q(".cells thead").textContent.includes("Pairs × draws");
+        }
+        out.sections = [...root.querySelectorAll("h2, h3")].map((h) => h.textContent).join("|");
+        return out;
+      }, id);
+      for (const [what, ok] of Object.entries(games[id])) check(ok, `${id}: ${what} is not as the results have it`);
+    }
+    check(games.lotto.sections === games.euromillions.sections, "the two games' tabs do not have the same sections");
+    await p.click('#tabs a[href="#about"]'); await p.waitForTimeout(200);
+    check(await p.evaluate(() => $('main[data-tab="about"]').offsetParent !== null && document.querySelectorAll("#about-rules tbody tr").length > 0 && $("#about-data").textContent.includes("EuroMillions")), "About is not complete");
     check(errors.length === 0, "page errors: " + errors.join("; "));
-    console.log(JSON.stringify({ runs: runs.map((r) => ({ weighted: r.weighted, gpu: r.gpu !== null, differing: r.differing })), table, conditional: C, euromillions: E }));
+    console.log(JSON.stringify({ runs: runs.map((r) => ({ weighted: r.weighted, gpu: r.gpu !== null, differing: r.differing })), table, games }));
   } catch (e) {
     check(false, e.stack || String(e));
   } finally {

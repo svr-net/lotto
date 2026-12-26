@@ -1,5 +1,5 @@
 // Conditional probability: P(a number is drawn | an event), learned from every real round and shrunk towards chance
-// as far as the draws ask. A part of the mixture, an input of the networks, and the report's Conditional tab.
+// as far as the draws ask. A part of the mixture, an input of the networks, and shown rule by rule in the report.
 //
 // A rule before the night splits the 59 numbers into cells by an event as it stood before the night, the same for
 // learning as for forecasting (a night's second round is forecast before its first is drawn):

@@ -53,6 +53,7 @@
 // game's own (its exports, the check of a finished run, its summary of the night) is in uk_lotto.hpp and euromillions.hpp.
 #pragma once
 #include <cstdio>
+#include <map>
 #include <memory>
 
 #include "conditional.hpp"
@@ -115,11 +116,20 @@ inline Calib calibrate_(const Tally& T, double p4, uint64_t seed) {
     return c;
 }
 struct Played {  // one real round as the wheel played it: chosen before the night, scored after
-    std::string date; std::string machine, ball_set; Mask draw, set; int lines3 = 0, best = 0, money = 0, slot = 0;
+    std::string date; std::string machine, ball_set; Mask draw, set; int best = 0, money = 0, paid = 0, slot = 0;  // paid: lines that won a prize
+};
+struct WheelTotals {  // the wheel over a stretch of rounds; paid: rounds in which some line won
+    int rounds = 0, caught = 0, hits4 = 0, line3 = 0, money = 0, paid = 0;
+    void add(const Played& p) { const int in = std::popcount(p.draw & p.set); rounds++; caught += in; hits4 += in >= HIT; line3 += p.best >= LINE; money += p.money; paid += p.paid > 0; }
+    void write(FILE* f) const {
+        std::fprintf(f, "{\"rounds\": %d, \"caught\": %d, \"hits4\": %d, \"line3\": %d", rounds, caught, hits4, line3);
+        if (PRICE) std::fprintf(f, ", \"paid\": %d, \"prizes\": %d, \"cost\": %d", paid, money, rounds * LINES * PRICE);
+        std::fprintf(f, "}");
+    }
 };
 struct Outcome {
     std::vector<Played> played;  // the wheel on every scored round
-    struct { int rounds = 0, caught = 0, hits4 = 0, line3 = 0, money = 0; } wheel;  // its totals over them
+    WheelTotals wheel;           // its totals over them
     struct { double kappa = 0, alpha[ecga::NK] = {}, gate = 0, rho = 0; } geometry;  // the wheel's learned geometry at the end, over its models
     Tally t[MODELS];
     double tau_q[3] = {}, memory_q[3] = {}, log_ev_vs_fair = 0; int resamples = 0;
@@ -318,9 +328,8 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             const Wheel ww = wheel_of(wheel15);  // the wheel, each round as it would have played
             for (int t = t0; t < t1; t++) {
                 Played pl{R[t].date, R[t].machine, R[t].ball_set, R[t].draw, wheel15, 0, 0, 0, t - t0};
-                for (Mask l : ww.lines) { const int k = std::popcount(R[t].draw & l); pl.lines3 += k >= LINE; pl.money += PAY[k]; pl.best = std::max(pl.best, k); }
-                const int in = std::popcount(R[t].draw & wheel15);
-                out.wheel.rounds++; out.wheel.caught += in; out.wheel.hits4 += in >= HIT; out.wheel.line3 += pl.best >= LINE; out.wheel.money += pl.money;
+                for (Mask l : ww.lines) { const int k = std::popcount(R[t].draw & l); pl.money += PAY[k]; pl.paid += PAY[k] > 0; pl.best = std::max(pl.best, k); }
+                out.wheel.add(pl);
                 out.played.push_back(pl);
             }
             // every model's 15: its simulated draws (each sample already spread over the cores), then the hill climbs,
@@ -449,9 +458,7 @@ inline void write_outcome(FILE* f, const Outcome& o, double p4, double p3, const
     for (int h = 0; h <= PAIR; h++) std::fprintf(f, "%s\"%s\": {\"log_score\": %.4f, \"hit_rate\": %.4f}", h ? ", " : "", HYP_NAMES[h], o.ctx_n ? o.ctx_logp[h] / o.ctx_n : 0, o.ctx_n ? o.ctx_hits[h] / o.ctx_n : 0);
     std::fprintf(f, "}},\n");
     write_conditional(f, o, p4, ind, R);
-    std::fprintf(f, ",\n%s\"wheel\": {\"rounds\": %d, \"caught\": %d, \"hits4\": %d, \"line3\": %d", ind, o.wheel.rounds, o.wheel.caught, o.wheel.hits4, o.wheel.line3);
-    if (PRICE) std::fprintf(f, ", \"prizes\": %d", o.wheel.money);
-    std::fprintf(f, "}");
+    std::fprintf(f, ",\n%s\"wheel\": ", ind); o.wheel.write(f);
     std::fprintf(f, ",\n%s\"geometry\": {\"kappa\": %.4f, \"alpha\": [%.4f, %.4f, %.4f], \"gate3\": %.4f, \"rho\": %.4f}", ind, o.geometry.kappa,
                  o.geometry.alpha[0], o.geometry.alpha[1], o.geometry.alpha[2], o.geometry.gate, o.geometry.rho);
     std::fprintf(f, ",\n%s\"mixture_weights\": {", ind);
@@ -590,12 +597,15 @@ inline void write_results(FILE* f, const Config& C, const char* backend, const s
         bool first = true;
         for (auto& pl : real.played) {
             if (pl.date < from) continue;  // the same day six months before the last draw
-            std::fprintf(f, "%s\n   {\"date\": \"%s\", \"round\": %d, \"machine\": \"%s\", \"ball_set\": \"%s\", \"draw\": %s, \"numbers\": %s, \"in15\": %d, \"best\": %d, \"lines3\": %d, \"prizes\": %d}",
+            std::fprintf(f, "%s\n   {\"date\": \"%s\", \"round\": %d, \"machine\": \"%s\", \"ball_set\": \"%s\", \"draw\": %s, \"numbers\": %s, \"in15\": %d, \"best\": %d, \"paid\": %d, \"prizes\": %d}",
                          first ? "" : ",", pl.date.c_str(), pl.slot + 1, pl.machine.c_str(), pl.ball_set.c_str(), mask_json(pl.draw).c_str(), mask_json(pl.set).c_str(),
-                         std::popcount(pl.draw & pl.set), pl.best, pl.lines3, pl.money);
+                         std::popcount(pl.draw & pl.set), pl.best, pl.paid, pl.money);
             first = false;
         }
-        std::fprintf(f, "]}");
+        std::fprintf(f, "]},\n  \"years\": {");
+        std::map<std::string, WheelTotals> years; for (auto& pl : real.played) years[pl.date.substr(0, 4)].add(pl);
+        const char* sep = "\n"; for (auto& [y, t] : years) { std::fprintf(f, "%s   \"%s\": ", sep, y.c_str()); t.write(f); sep = ",\n"; }
+        std::fprintf(f, "}");
         std::fprintf(f, ",\n  \"next\": {\"night\": \"%s\", \"numbers\": %s, \"lines\": [", real.next_night.c_str(), mask_json(real.next15).c_str());
         Wheel nw = wheel_of(real.next15);
         for (size_t l = 0; l < nw.lines.size(); l++) std::fprintf(f, "%s%s", l ? ", " : "", mask_json(nw.lines[l]).c_str());
