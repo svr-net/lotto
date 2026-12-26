@@ -102,6 +102,8 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
     chains the loss back to the parameters in closed form: scores, loss and gradient in one pass. After each night, two
     Adam steps on 16 past nights drawn alike from the whole history, anchors and curvature on the slow timescale; four
     models, their standardised scores summed; the 15 highest are the wheel.
+  - `recalibrate.hpp`: a trial beside the Lucky Stars, the wheel's parameters recalibrated by solving backwards from the draws;
+    recorded on every new draw (`stars_trial` in the results, EuroMillions' tab) and never played.
   - `fetch.cpp`, `sources.hpp`: the fetcher and the two sources' readers (curl and string search).
   - `tests.cpp`: the tests: the pipeline on small budgets, a planted bias found and a fair machine left alone, a
     planted machine bias reverse-engineered, planted followers, pairs and triplets found by the conditional rules,
@@ -148,5 +150,3 @@ runs the tests. It then commits the data and results to `main` and republishes t
 Actions tab summarises the night: the new draws, how the wheel or the play did on them and the next one. A failed run
 commits nothing, and GitHub emails the failure. To run it by hand, use "Run workflow" in the Actions tab; tick "force"
 to rerun both games without new draws.
-  - `recalibrate.hpp`: a trial beside the Lucky Stars, the wheel's parameters recalibrated by solving backwards from the draws;
-    recorded on every new draw (`stars_trial` in the results, EuroMillions' tab) and never played.
