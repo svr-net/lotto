@@ -1,0 +1,16 @@
+EuroMillions: play for 2026-12-29 on 7 11 12 16 17 24 27 34 35 39 41 50 and Lucky Stars 6 9 11 12
+12 lines, £30.00 a draw (£2.50 a line).
+Whenever 4 of the five drawn numbers are among the 12, some line holds 3 of them; whenever both stars are among the 4, two lines hold both.
+
+Line  1:  16  34  35  39  50   stars   6   9
+Line  2:  11  24  27  39  50   stars  11  12
+Line  3:  12  17  34  39  41   stars   6  11
+Line  4:   7  12  17  41  50   stars   9  12
+Line  5:  11  16  24  34  50   stars   6  12
+Line  6:   7  27  35  39  50   stars   9  11
+Line  7:   7  24  27  34  41   stars   6   9
+Line  8:  12  17  24  35  41   stars  11  12
+Line  9:  11  16  27  35  41   stars   6  11
+Line 10:   7  11  16  24  39   stars   9  12
+Line 11:   7  11  12  17  35   stars   6  12
+Line 12:  12  16  17  27  34   stars   9  11

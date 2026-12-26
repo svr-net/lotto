@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 
+namespace GAME {
 template <int N> struct J {
     double v = 0; std::array<double, N> d{};
     J() = default;
@@ -40,3 +41,4 @@ template <class T> Dual<T> operator*(const Dual<T>& x, const Dual<T>& y) { retur
 template <class T> Dual<T> operator/(const Dual<T>& x, const Dual<T>& y) { const T q = x.a / y.a; return {q, (x.b - q * y.b) / y.a}; }
 template <class T> Dual<T> sqrt(const Dual<T>& x) { const T s = sqrt(x.a); return {s, x.b / (2.0 * s)}; }
 template <class T> Dual<T> asin(const Dual<T>& x) { return {asin(x.a), x.b / sqrt(1.0 - x.a * x.a)}; }
+}  // namespace GAME

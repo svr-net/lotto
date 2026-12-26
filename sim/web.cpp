@@ -8,6 +8,8 @@
 // Both backends fill the same histograms from the same random stream, so they give the same answer.
 #include "kernel.hpp"
 
+using namespace GAME;
+
 #define EXPORT(name) __attribute__((export_name(#name))) name
 
 constexpr int MAX_LINES = 256, HORIZON = 104;

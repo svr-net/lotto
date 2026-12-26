@@ -1,13 +1,17 @@
 // The tests: the whole pipeline on small budgets (pipeline.hpp), the conditional part on planted events, the readers of
 // the sources, the dates and the exact tests. Prints each test and exits 1 if any check fails.
 //
-//   tests [--csv data/uk_lotto_full.csv] [--results results] [names of the tests to run only those]
+//   tests [--csv data/uk_lotto_full.csv] [--euro-csv data/euromillions_full.csv] [--results results] [names of the tests to run only those]
 //
-// --results: the folder holding report_template.html. The page's simulator is tested in a browser by tests/web_sim_check.js.
+// --results: the folder holding report_template.html. The page itself is tested in a browser by tests/web_sim_check.js.
+// Built with EuroMillions' two pools: g++ ... sim/tests.cpp sim/euro_main.cpp sim/euro_stars.cpp
 #include <filesystem>
+#include <functional>
 
-#include "pipeline.hpp"
-#include "sources.hpp"
+#include "euromillions.hpp"
+#include "uk_lotto.hpp"
+
+using namespace lotto;
 
 static int failed = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("    FAILED line %d: %s\n", __LINE__, #c); failed++; } } while (0)
@@ -19,13 +23,27 @@ template <class F> static std::string text_of(F&& write) {  // what a writer pri
 }
 static double total(const std::vector<double>& v) { double s = 0; for (double x : v) s += x; return s; }
 static double sum_of(const double* w, int n) { double s = 0; for (int i = 0; i < n; i++) s += w[i]; return s; }
+static std::string scratch_with_template(const std::string& results) {  // a folder for a run's files, with the page's template in it
+    const auto dir = std::filesystem::temp_directory_path() / ("lotto_tests_" + std::to_string(getpid()));
+    std::filesystem::create_directories(dir);
+    std::filesystem::copy_file(results + "/report_template.html", dir / "report_template.html", std::filesystem::copy_options::overwrite_existing);
+    return dir.string();
+}
+static bool any_four_put_three_on_a_line(Mask set, const std::vector<Mask>& lines) {  // the "3 if 4" guarantee
+    std::vector<int> n; for (Mask m = set; m; m &= m - 1) n.push_back(std::countr_zero(m));
+    for (size_t a = 0; a < n.size(); a++) for (size_t b = a + 1; b < n.size(); b++) for (size_t c = b + 1; c < n.size(); c++) for (size_t d = c + 1; d < n.size(); d++) {
+        const Mask four = Mask(1) << n[a] | Mask(1) << n[b] | Mask(1) << n[c] | Mask(1) << n[d];
+        if (std::none_of(lines.begin(), lines.end(), [&](Mask l) { return std::popcount(l & four) >= 3; })) return false;
+    }
+    return true;
+}
 
 static void lock_free_threads_match_one_core(const std::vector<Round>& R, const std::string&) {
     const Config C = small("2026-01-01"); CpuBackend cpu; ThreadsBackend threads;
     std::string out[2]; Backend* bes[2] = {&cpu, &threads};
     for (int b = 0; b < 2; b++) {
-        const Outcome o = run(R, C, *bes[b], true); const ReverseResult rev = reverse_test(R, 8, stream(C.seed, 9000), *bes[b]);
-        out[b] = text_of([&](FILE* f) { write_results(f, C, "either", R, &o, rev, {}); });
+        const Study s{run(R, C, *bes[b], true), reverse_test(R, 8, stream(C.seed, 9000), *bes[b]), {}};
+        out[b] = text_of([&](FILE* f) { write_results(f, C, "either", R, s); });
     }
     CHECK(out[0] == out[1]);
 }
@@ -52,14 +70,11 @@ static void finds_a_planted_bias_and_not_a_fair_one(const std::vector<Round>& R,
 
 static void one_fifteen_number_wheel(const std::vector<Round>& R, const std::string& results) {
     const Config C = small("2026-06-01"); ThreadsBackend be;
-    const Outcome o = run(R, C, be, true);
-    const auto dir = std::filesystem::temp_directory_path() / ("lotto_tests_" + std::to_string(getpid()));
-    std::filesystem::create_directories(dir);
-    const std::string d = dir.string(), out = d + "/assimilation.json", report = d + "/report.html";
-    std::filesystem::copy_file(results + "/report_template.html", d + "/report_template.html", std::filesystem::copy_options::overwrite_existing);
+    const Study s{run(R, C, be, true), {}, {}}; const Outcome& o = s.real;
+    const std::string d = scratch_with_template(results), out = d + "/assimilation.json", report = d + "/report.html";
     write_exports(d, o);
-    FILE* f = std::fopen(out.c_str(), "w"); write_results(f, C, be.name(), R, &o, ReverseResult{}, {}); std::fclose(f);
-    CHECK(write_report(out, report));
+    FILE* f = create(out); write_results(f, C, be.name(), R, s); std::fclose(f);
+    CHECK(write_report(report));
     const auto bad = check_run(R, o, out, d, report);  // the check before publishing finds nothing wrong
     for (auto& b : bad) std::printf("    %s\n", b.c_str());
     CHECK(bad.empty());
@@ -85,15 +100,51 @@ static void one_fifteen_number_wheel(const std::vector<Round>& R, const std::str
     // the networks' adaptive nested Monte Carlo stays within its bounds; the separate draw map has one power per position
     CHECK(C.nmc.k0 <= o.k_forecast && o.k_forecast <= C.nmc.kmax && C.nmc.k0 <= o.k_train && o.k_train <= C.nmc.kmax);
     for (int k = 0; k < PICK; k++) CHECK(std::exp(o.map_m[k]) >= 0.05 && std::exp(o.map_m[k]) <= 20 && o.map_sd[k] > 0 && o.map_sd[k] < 1);
-    // any 4 of the 15 share 3 with some line: the "3 if 4" guarantee
-    int nums[SET], c = 0; for (int i = 0; i < POOL; i++) if (o.next15 >> i & 1) nums[c++] = i;
-    bool all = true;
-    for (int a = 0; a < SET; a++) for (int b = a + 1; b < SET; b++) for (int e = b + 1; e < SET; e++) for (int g = e + 1; g < SET; g++) {
-        const Mask four = Mask(1) << nums[a] | Mask(1) << nums[b] | Mask(1) << nums[e] | Mask(1) << nums[g];
-        all &= std::any_of(w.lines.begin(), w.lines.end(), [&](Mask l) { return std::popcount(l & four) >= 3; });
+    CHECK(any_four_put_three_on_a_line(o.next15, w.lines));
+    std::filesystem::remove_all(d);
+}
+
+// EuroMillions on a small budget: both pools studied, played together, priced from each night's own prizes, exported,
+// reported and checked; and on simulated draws each pool's mixture finds the numbers planted twice as likely
+static double planted_score(const PoolStudy& s) {  // the mixture's log score on the first simulated machine, from the results
+    const std::string& t = s.results; const std::string key = "\"mixture\": {\"log_lik_ratio\": ";
+    const size_t v = t.find("\"validation\""), at = v == std::string::npos ? v : t.find(key, v);
+    return at == std::string::npos ? NAN : std::stod(t.substr(at + key.size()));
+}
+static void euromillions_play(const std::vector<Round>&, const std::string& csv, const std::string& results) {
+    Config C = small("2026-06-01"); C.csv = csv; C.nulls = 0; C.validate = "";
+    const euromillions::Play P(csv, euro_main::study_pool(C), euro_stars::study_pool(C));
+    const std::string d = scratch_with_template(results), out = d + "/euromillions.json", report = d + "/report.html";
+    FILE* f = create(out); euromillions::write_results(f, P); std::fclose(f);
+    euromillions::write_exports(d, P); CHECK(write_report(report));
+    const auto bad = euromillions::check_run(P, out, d, report);
+    for (auto& b : bad) std::printf("    %s\n", b.c_str());
+    CHECK(bad.empty());
+    const std::string summary = text_of([&](FILE* s) { euromillions::write_summary(s, P, P.draws.back().no - 1); });
+    CHECK(summary.find("| " + std::to_string(P.draws.back().no) + " |") != std::string::npos);
+    CHECK(P.numbers.next_night == next_euromillions(P.draws.back().date));
+    // the lines: 4 of the 12 always put 3 on one, and every pair of the 4 stars is on two
+    std::vector<Mask> numbers; std::map<Mask, int> pairs; for (auto& l : P.next) { numbers.push_back(l.numbers); pairs[l.stars]++; }
+    CHECK(any_four_put_three_on_a_line(P.numbers.next, numbers) && pairs.size() == 6);
+    for (auto& [m, n] : pairs) CHECK(n == 2 && std::popcount(m) == 2);
+    // the prizes, line by line from the CSV's own cells
+    const auto rows = read_csv(csv); std::map<std::string, const Row*> on; for (auto& r : rows) on[r[1]] = &r;
+    double won = 0;
+    for (auto& p : P.record) for (auto& l : euromillions::lines_of(p.numbers, p.stars)) {
+        const Row& r = *on.at(p.draw->date); int m = 0, s = 0;
+        for (int k = 2; k < 7; k++) m += l.numbers >> (std::stoi(r[k]) - 1) & 1;
+        for (int k = 7; k < 9; k++) s += l.stars >> (std::stoi(r[k]) - 1) & 1;
+        const auto col = std::find(rows[0].begin(), rows[0].end(), "p" + std::to_string(m) + std::to_string(s));
+        if (col != rows[0].end()) won += std::stod(r[col - rows[0].begin()]);
     }
-    CHECK(all);
-    std::filesystem::remove_all(dir);
+    CHECK(P.total.rounds > 50 && won > 0 && std::abs(won - P.total.prizes) < 1e-6);
+    std::filesystem::remove_all(d);
+}
+static void euromillions_finds_planted_numbers(const std::vector<Round>&, const std::string& csv) {
+    Config C = small("2018-01-01"); C.csv = csv; C.nulls = 0; C.validate = "1";
+    const double numbers = planted_score(euro_main::study_pool(C)), stars = planted_score(euro_stars::study_pool(C));
+    std::printf("    the mixture's log score with planted numbers twice as likely: %+.1f, stars %+.1f\n", numbers, stars);
+    CHECK(numbers > 10 && stars > 5);
 }
 
 static void reverse_engineering_finds_a_planted_machine_bias(const std::vector<Round>& R, const std::string&) {
@@ -256,6 +307,15 @@ static void sources_are_read_as_the_csv_has_them(const std::vector<Round>&, cons
     }
     CHECK(parse_merseyworld(feed + "</PRE>\n") == old);
 }
+static void euromillions_is_read_as_the_csv_has_it(const std::vector<Round>&, const std::string& csv) {
+    const auto rows = read_csv(csv); std::string page; CHECK(rows[0] == EURO_HEAD && read_file("tests/euromillions_2026-12-25.html", page));
+    const auto got = parse_euromillions(page, "2026-12-25"); const auto want = std::find_if(rows.begin(), rows.end(), [](const Row& r) { return r[1] == "2026-12-25"; });
+    CHECK(got.size() == 1 && want != rows.end() && Row(got[0].begin() + 1, got[0].end()) == Row(want->begin() + 1, want->end()));
+    CHECK(parse_euromillions("<html>no result yet</html>", "2026-12-29").empty());
+    std::string d = BEFORE_EUROMILLIONS; bool every = true;  // the draw nights from the first draw on, none missing, numbered in order
+    for (size_t i = 1; i < rows.size(); i++) every &= rows[i][1] == (d = next_euromillions(d)) && rows[i][0] == std::to_string(i);
+    CHECK(every && rows.size() > 2010);
+}
 
 static void dates_and_exact_tests(const std::vector<Round>&, const std::string&) {
     CHECK(weekday("2026-12-19") == 6 && weekday("1994-11-19") == 6 && DAY_NAMES[weekday("2026-12-23")] == std::string("Wednesday"));
@@ -272,16 +332,20 @@ static void dates_and_exact_tests(const std::vector<Round>&, const std::string&)
 }
 
 int main(int argc, char** argv) {
-    std::string csv = "data/uk_lotto_full.csv", results = "results"; std::vector<std::string> only;
+    std::string csv = "data/uk_lotto_full.csv", euro = "data/euromillions_full.csv", results = "results"; std::vector<std::string> only;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
-        if (a == "--csv" && i + 1 < argc) csv = argv[++i]; else if (a == "--results" && i + 1 < argc) results = argv[++i]; else only.push_back(a);
+        if (a == "--csv" && i + 1 < argc) csv = argv[++i]; else if (a == "--euro-csv" && i + 1 < argc) euro = argv[++i];
+        else if (a == "--results" && i + 1 < argc) results = argv[++i]; else only.push_back(a);
     }
     const auto R = load_rounds(csv);
-    using Test = void (*)(const std::vector<Round>&, const std::string&);
+    using Test = std::function<void(const std::vector<Round>&, const std::string&)>;
     const std::vector<std::tuple<const char*, Test, std::string>> tests = {
         {"dates_and_exact_tests", dates_and_exact_tests, ""},
         {"sources_are_read_as_the_csv_has_them", sources_are_read_as_the_csv_has_them, csv},
+        {"euromillions_is_read_as_the_csv_has_it", euromillions_is_read_as_the_csv_has_it, euro},
+        {"euromillions_play", [&](const std::vector<Round>& r, const std::string& e) { euromillions_play(r, e, results); }, euro},
+        {"euromillions_finds_planted_numbers", euromillions_finds_planted_numbers, euro},
         {"conditional_finds_planted_events_and_not_fair_ones", conditional_finds_planted_events_and_not_fair_ones, ""},
         {"forward_differentials_match_finite_differences", forward_differentials_match_finite_differences, ""},
         {"the_wheel_follows_numbers_drawn_more_often", the_wheel_follows_numbers_drawn_more_often, ""},

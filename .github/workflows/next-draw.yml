@@ -1,25 +1,27 @@
-# After every draw night: fetch the new draws, rerun the whole pipeline, check it, and publish the next wheel.
+# After every draw night: fetch the new draws of UK Lotto and EuroMillions, rerun the pipeline of the game that was
+# drawn, check it, and publish the next wheel or play.
 #
-# Lotto is drawn on Wednesday and Saturday evenings (UK time). This runs late that night (UTC), and again the next
-# morning in case lottery.co.uk had not posted the drawn order yet. Every run builds sim/bin/fetch, assimilate and
-# tests (C++ only) and fetches; when nothing new has been posted it stops there. A run that finds new draws:
-#   1. appends them to data/uk_lotto_full.csv (sim/bin/fetch, from lottery.co.uk);
-#   2. runs sim/bin/assimilate (about an hour): results/assimilation.json, the wheel's exports and
-#      results/report.html; it checks the run (readable, finite, a wheel of 15 for the next night, carried by the
-#      report) and writes a summary of the night for the run's page (the new draws, how the wheel did, the next wheel);
+# Lotto is drawn on Wednesday and Saturday evenings, EuroMillions on Tuesday and Friday (UK time). This runs late those
+# nights (UTC), and again the next morning in case lottery.co.uk had not posted the drawn order yet. Every run builds
+# sim/bin/fetch, assimilate, euromillions and tests (C++ only) and fetches both games; when nothing new has been posted
+# it stops there. For a game with new draws it:
+#   1. appends them to the game's CSV in data/ (sim/bin/fetch, from lottery.co.uk);
+#   2. runs its driver (sim/bin/assimilate or euromillions, up to an hour): its results in results/, its exports and
+#      results/report.html, which carries both games; the driver checks the run (readable, finite, a wheel or play for
+#      the next night, carried by the report) and writes a summary of the night for the run's page;
 #   3. runs the tests; if anything fails, nothing is committed and GitHub emails the failure;
-#   4. commits data and results to main and starts the Pages workflow, so the report shows the new wheel.
-# Run it by hand from the Actions tab ("Run workflow"); tick "force" to rerun the pipeline without new draws.
+#   4. commits data and results to main and starts the Pages workflow, so the report shows the new wheel or play.
+# Run it by hand from the Actions tab ("Run workflow"); tick "force" to rerun both games without new draws.
 name: Next draw
 
 on:
   schedule:
-    - cron: "41 22 * * 3,6"  # Wednesday and Saturday night
-    - cron: "13 7 * * 4,0"   # Thursday and Sunday morning, if the night's run found nothing yet
+    - cron: "41 22 * * 2,3,5,6"  # EuroMillions' and Lotto's draw nights
+    - cron: "13 7 * * 3,4,6,0"   # the mornings after, if the night's run found nothing yet
   workflow_dispatch:
     inputs:
       force:
-        description: "Rerun the pipeline even if there are no new draws"
+        description: "Rerun both games' pipelines even if there are no new draws"
         type: boolean
         default: false
 
@@ -44,48 +46,62 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p sim/bin
-          for p in fetch assimilate tests; do
-            g++ -std=c++20 -O3 -march=x86-64-v2 -Wall -Wextra -Werror -pthread -o sim/bin/$p sim/$p.cpp
-          done
+          build() { g++ -std=c++20 -O3 -march=x86-64-v2 -Wall -Wextra -Werror -pthread -o "sim/bin/$1" "sim/$1.cpp" "${@:2}"; }
+          build fetch
+          build assimilate
+          build euromillions sim/euro_main.cpp sim/euro_stars.cpp
+          build tests sim/euro_main.cpp sim/euro_stars.cpp
 
       - name: Fetch new draws
         id: fetch
         run: |
           set -euo pipefail
-          since=$(tail -n 1 data/uk_lotto_full.csv | cut -d, -f1)
-          echo "since=$since" >> "$GITHUB_OUTPUT"
-          ./sim/bin/fetch
-          if git diff --quiet data/uk_lotto_full.csv; then
-            echo "new=false" >> "$GITHUB_OUTPUT"
-            echo "No new draws after draw $since." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "new=true" >> "$GITHUB_OUTPUT"
-            git diff --unified=0 data/uk_lotto_full.csv | grep '^+[0-9]' | cut -c2- >> "$GITHUB_STEP_SUMMARY" || true
-          fi
+          games=""
+          for game in lotto euromillions; do
+            csv=data/uk_lotto_full.csv; if [ $game = euromillions ]; then csv=data/euromillions_full.csv; fi
+            since=$(tail -n 1 $csv | cut -d, -f1)
+            echo "since_$game=$since" >> "$GITHUB_OUTPUT"
+            ./sim/bin/fetch --game $game
+            if git diff --quiet $csv; then
+              echo "$game: no new draws after draw $since." >> "$GITHUB_STEP_SUMMARY"
+            else
+              games="${games:+$games, }$game"
+              git diff --unified=0 $csv | grep '^+[0-9]' | cut -c2- >> "$GITHUB_STEP_SUMMARY" || true
+            fi
+          done
+          if [ "${{ inputs.force }}" = true ]; then games="lotto, euromillions"; fi
+          echo "games=$games" >> "$GITHUB_OUTPUT"
 
-      - name: Run and check the pipeline
-        if: steps.fetch.outputs.new == 'true' || inputs.force
+      - name: Run and check UK Lotto
+        if: contains(steps.fetch.outputs.games, 'lotto')
         run: |
           set -euo pipefail
-          ./sim/bin/assimilate --since "${{ steps.fetch.outputs.since }}" --summary summary.md
+          ./sim/bin/assimilate --since "${{ steps.fetch.outputs.since_lotto }}" --summary summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run and check EuroMillions
+        if: contains(steps.fetch.outputs.games, 'euromillions')
+        run: |
+          set -euo pipefail
+          ./sim/bin/euromillions --since "${{ steps.fetch.outputs.since_euromillions }}" --summary summary.md
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Test
-        if: steps.fetch.outputs.new == 'true' || inputs.force
+        if: steps.fetch.outputs.games != ''
         run: ./sim/bin/tests
 
       - name: Commit and publish
-        if: steps.fetch.outputs.new == 'true' || inputs.force
+        if: steps.fetch.outputs.games != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/uk_lotto_full.csv results
+          git add data results
           if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
-          last=$(tail -n 1 data/uk_lotto_full.csv | cut -d, -f1,2 | tr , ' ')
-          night=$(jq -r .real.next.night results/assimilation.json)
-          git commit -q -m "Draw ${last}: results, wheel for ${night} and report" -m "Automated by .github/workflows/next-draw.yml"
+          wheel=$(jq -r .real.next.night results/assimilation.json)
+          play=$(jq -r .next.night results/euromillions.json)
+          git commit -q -m "New draws, ${{ steps.fetch.outputs.games }}: Lotto wheel for ${wheel}, EuroMillions play for ${play}" -m "Automated by .github/workflows/next-draw.yml"
           git push origin HEAD:main
           gh workflow run pages.yml --ref main

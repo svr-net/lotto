@@ -14,6 +14,7 @@
 
 #include "kernel.hpp"
 
+namespace GAME {
 inline void spin_wait(unsigned& spins) {
     if (++spins < 256) {
 #if defined(__x86_64__) || defined(__i386__)
@@ -110,3 +111,4 @@ private:
     alignas(64) std::atomic<unsigned> done_{0};
     alignas(64) std::atomic<bool> stop_{false};
 };
+}  // namespace GAME

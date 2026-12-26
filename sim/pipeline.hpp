@@ -46,9 +46,11 @@
 // --validate delta (0 = fair; "m" first: only on the most used machine), to show what it finds when there is
 // something to find.
 //
-// The pipeline as functions, shared by the driver (assimilate.cpp) and the tests (tests.cpp): the walk-forward run, the
-// validation cases, the results, the wheel's exports, the report (results/report_template.html with the results in it)
-// and the check of a finished run with its summary of the night.
+// The sizes above are UK Lotto's; each pool of balls has its own (games.hpp).
+//
+// The pipeline as functions, shared by the drivers (assimilate.cpp; euromillions.cpp through engine.hpp) and the tests
+// (tests.cpp): the walk-forward run, the validation cases, all of it as one study, and its results. What is a
+// game's own (its exports, the check of a finished run, its summary of the night) is in uk_lotto.hpp and euromillions.hpp.
 #pragma once
 #include <cstdio>
 #include <memory>
@@ -57,15 +59,12 @@
 #include "ecga.hpp"
 #include "nn.hpp"
 #include "radix.hpp"
+#include "report.hpp"
 #include "reverse.hpp"
 #include "threads.hpp"
 
-struct Config {  // compute budget only: none of these leans the forecasts
-    std::string start = "2017-01-01";
-    int particles = 2048, samples = 4096, batches = 4, batch = 8;
-    uint64_t seed = 2026;
-    NestedMC nmc;  // the networks' adaptive nested Monte Carlo: tolerance, first and largest number of machines
-};
+namespace GAME {
+
 constexpr int NN_H[] = {8, 16};                                               // the family of networks, weighted by the draws:
 constexpr double NN_LR[] = {1e-4, 3e-4, 1e-3}, NN_PENALTY[] = {1, 10, 100};  // width x learning rate x penalty
 constexpr int NN_GRID = int(std::size(NN_LR) * std::size(NN_PENALTY)), NETS = int(std::size(NN_H)) * NN_GRID;
@@ -306,7 +305,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             std::array<double, CEXPERTS> lc; double pc = 0;
             for (int e = 0; e < CEXPERTS; e++) { const double r = range(cond_off[e], cond_off[e + 1]); lc[e] = lg(r); pc += wcond[e] * r; }
             if (scored) for (int e = 0; e < CEXPERTS; e++) {  // each conditional expert on its own, with its 15
-                Tally& T = out.ct[e]; T.diff.push_back(lc[e] - fair_lp); T.rounds++; T.hits4 += std::popcount(R[t].draw & cond15[e]) >= 4;
+                Tally& T = out.ct[e]; T.diff.push_back(lc[e] - fair_lp); T.rounds++; T.hits4 += std::popcount(R[t].draw & cond15[e]) >= HIT;
             }
             std::array<double, PARTS> lp = {lg(rc[0]), lg(range(off[1], off[2])), lg(pn), lg(pr), lg(pm), lg(pc)};
             double mixp = 0; for (int m = 0; m < PARTS; m++) mixp += alpha[m] * std::exp(lp[m] - fair_lp);
@@ -319,9 +318,9 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             const Wheel ww = wheel_of(wheel15);  // the wheel, each round as it would have played
             for (int t = t0; t < t1; t++) {
                 Played pl{R[t].date, R[t].machine, R[t].ball_set, R[t].draw, wheel15, 0, 0, 0, t - t0};
-                for (Mask l : ww.lines) { const int k = std::popcount(R[t].draw & l); pl.lines3 += k >= 3; pl.money += PAY[k]; pl.best = std::max(pl.best, k); }
+                for (Mask l : ww.lines) { const int k = std::popcount(R[t].draw & l); pl.lines3 += k >= LINE; pl.money += PAY[k]; pl.best = std::max(pl.best, k); }
                 const int in = std::popcount(R[t].draw & wheel15);
-                out.wheel.rounds++; out.wheel.caught += in; out.wheel.hits4 += in >= 4; out.wheel.line3 += pl.best >= 3; out.wheel.money += pl.money;
+                out.wheel.rounds++; out.wheel.caught += in; out.wheel.hits4 += in >= HIT; out.wheel.line3 += pl.best >= LINE; out.wheel.money += pl.money;
                 out.played.push_back(pl);
             }
             // every model's 15: its simulated draws (each sample already spread over the cores), then the hill climbs,
@@ -330,7 +329,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             { Rng r{stream(ns, 9)}; sets[0] = 0; while (std::popcount(sets[0]) < SET) sets[0] |= Mask(1) << r.below(POOL); }  // chance: any 15
             std::vector<std::vector<Mask>> sims(MODELS);
             for (int m = 1; m < MODELS; m++) sims[m] = M.sample(wm[m], C.samples, stream(ns, 10 + m), be);
-            be.parallel(MODELS - 1, [&](int a, int b) { for (int m = a + 1; m < b + 1; m++) sets[m] = best_fifteen(sims[m], top_set(marginal(wm[m]), SET)); });
+            be.parallel(MODELS - 1, [&](int a, int b) { for (int m = a + 1; m < b + 1; m++) sets[m] = best_set(sims[m], top_set(marginal(wm[m]), SET)); });
             for (int m = 0; m < MODELS; m++) {
                 const Mask set = sets[m];
                 // the model's own chance of 4+ for its 15, on draws the choice never saw (fair: any 15, exactly)
@@ -338,10 +337,10 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
                 Tally& T = out.t[m]; T.nights++;
                 Wheel w = wheel_of(set);
                 for (int t = t0; t < t1; t++) {
-                    const bool hit = std::popcount(R[t].draw & set) >= 4;
+                    const bool hit = std::popcount(R[t].draw & set) >= HIT;
                     T.rounds++; T.hits4 += hit; T.f4.push_back(f4); T.y4.push_back(hit);
                     int best = 0; for (Mask l : w.lines) best = std::max(best, std::popcount(R[t].draw & l));
-                    T.line3 += best >= 3;
+                    T.line3 += best >= LINE;
                 }
             }
             rms_sum += rms; spread_sum += spread; rms_n++;
@@ -404,7 +403,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
 }
 
 // ---------------------------------------------------------------- reporting
-inline std::string mask_json(Mask m) { std::string s = "["; for (int i = 0; i < POOL; i++) if (m >> i & 1) s += (s.size() > 1 ? ", " : "") + std::to_string(i + 1); return s + "]"; }
+
 // The conditional part: per expert its weight, its walk-forward log score against fair and its 15's 4+ rounds; per
 // rule the chance its cells differ from chance (now, and averaged over the scored nights), its typical strength if they
 // do, its exponent in the combination and, with the real draws (R), its cells and the family tests
@@ -412,6 +411,7 @@ inline void write_conditional(FILE* f, const Outcome& o, double p4, const char* 
     double em[CRULES], es[CRULES]; const double scale = o.cond.exponents(em, es);
     std::fprintf(f, "%s\"conditional\": {\"combination_scale\": %.4f, \"rules\": {\n", ind, scale);
     for (int e = 0; e < CEXPERTS; e++) {
+        if (e < CRULES && !o.cond.cell_count(e)) continue;  // a rule the pool has no cells for (triplets where two are drawn)
         const Tally& T = o.ct[e]; double sum = 0; for (double d : T.diff) sum += d;
         std::fprintf(f, "%s  \"%s\": {\"weight\": %.6f, \"log_lik_ratio\": %.4f, \"p_better\": %.4f, \"rounds\": %d, \"hits4\": %d, \"rate4\": %.5f, \"p4\": %.4f", ind, COND_NAMES[e],
                      o.cond_w[e], sum, p_better(T, 6060 + e), T.rounds, T.hits4, T.rounds ? double(T.hits4) / T.rounds : 0, binom_sf(T.rounds, T.hits4, p4));
@@ -449,7 +449,9 @@ inline void write_outcome(FILE* f, const Outcome& o, double p4, double p3, const
     for (int h = 0; h <= PAIR; h++) std::fprintf(f, "%s\"%s\": {\"log_score\": %.4f, \"hit_rate\": %.4f}", h ? ", " : "", HYP_NAMES[h], o.ctx_n ? o.ctx_logp[h] / o.ctx_n : 0, o.ctx_n ? o.ctx_hits[h] / o.ctx_n : 0);
     std::fprintf(f, "}},\n");
     write_conditional(f, o, p4, ind, R);
-    std::fprintf(f, ",\n%s\"wheel\": {\"rounds\": %d, \"caught\": %d, \"hits4\": %d, \"line3\": %d, \"prizes\": %d}", ind, o.wheel.rounds, o.wheel.caught, o.wheel.hits4, o.wheel.line3, o.wheel.money);
+    std::fprintf(f, ",\n%s\"wheel\": {\"rounds\": %d, \"caught\": %d, \"hits4\": %d, \"line3\": %d", ind, o.wheel.rounds, o.wheel.caught, o.wheel.hits4, o.wheel.line3);
+    if (PRICE) std::fprintf(f, ", \"prizes\": %d", o.wheel.money);
+    std::fprintf(f, "}");
     std::fprintf(f, ",\n%s\"geometry\": {\"kappa\": %.4f, \"alpha\": [%.4f, %.4f, %.4f], \"gate3\": %.4f, \"rho\": %.4f}", ind, o.geometry.kappa,
                  o.geometry.alpha[0], o.geometry.alpha[1], o.geometry.alpha[2], o.geometry.gate, o.geometry.rho);
     std::fprintf(f, ",\n%s\"mixture_weights\": {", ind);
@@ -479,8 +481,8 @@ inline void print_outcome(const char* label, const Outcome& o, double p4, double
     std::printf("\n");
     std::printf("  draw map beta by position:"); for (int k = 0; k < PICK; k++) std::printf(" %.3f", std::exp(o.map_m[k]));
     std::printf("; networks: nudge rms %.4f, spread rms %.4f, machines per forecast %.1f, per training round %.1f (%.1f%% at the cap)\n", o.nudge_rms, o.spread_rms, o.k_forecast, o.k_train, 100 * o.train_at_kmax);
-    std::printf("  wheel (conditional variance, elliptic conformal): drawn numbers among them %d, 4+ %d rounds, 3+ line %d rounds, prizes £%d over %d rounds;"
-                " kappa %.3f, alpha %.3f %.3f %.3f, gate3 %.3f, rho %+.3f\n", o.wheel.caught, o.wheel.hits4, o.wheel.line3, o.wheel.money, o.wheel.rounds,
+    std::printf("  wheel (conditional variance, elliptic conformal): drawn numbers among them %d, %d+ %d rounds, %d+ line %d rounds, prizes £%d over %d rounds;"
+                " kappa %.3f, alpha %.3f %.3f %.3f, gate3 %.3f, rho %+.3f\n", o.wheel.caught, HIT, o.wheel.hits4, LINE, o.wheel.line3, o.wheel.money, o.wheel.rounds,
                 o.geometry.kappa, o.geometry.alpha[0], o.geometry.alpha[1], o.geometry.alpha[2], o.geometry.gate, o.geometry.rho);
     if (o.ctx_n) std::printf("  schedule forecast hit rate: machine %.1f%%, ball set %.1f%%, pair %.1f%%\n", 100 * o.ctx_hits[0] / o.ctx_n, 100 * o.ctx_hits[1] / o.ctx_n, 100 * o.ctx_hits[2] / o.ctx_n);
     std::printf("  %-20s %10s %8s %8s %9s %8s %9s %8s %9s %8s %9s\n", "model", "logLR", "p", "4+ rate", "(chance)", "p", "3+ line", "p", "own 4+", "calib p", "event LS");
@@ -491,23 +493,6 @@ inline void print_outcome(const char* label, const Outcome& o, double p4, double
                     100.0 * T.hits4 / T.rounds, 100 * p4, binom_sf(T.rounds, T.hits4, p4), 100.0 * T.line3 / T.rounds, binom_sf(T.rounds, T.line3, p3), 100 * c.forecast4, c.calib_p, c.event_log);
     }
 }
-inline void write_exports(const std::string& dir, const Outcome& o) {  // the wheel's lines for entering in the app, and as CSV
-    Wheel w = wheel_of(o.next15);
-    std::string nums; for (int i = 0; i < POOL; i++) if (o.next15 >> i & 1) nums += (nums.empty() ? "" : " ") + std::to_string(i + 1);
-    FILE* a = std::fopen((dir + "/wheel_app.txt").c_str(), "w"); FILE* c = std::fopen((dir + "/wheel.csv").c_str(), "w");
-    if (!a || !c) { std::fprintf(stderr, "cannot write the exports in %s\n", dir.c_str()); std::exit(2); }
-    std::fprintf(a, "UK Lotto: \"3 if 4\" wheel for %s on %s\n%zu lines, £%zu a draw (£2 a line).\nGuarantee: whenever 4 of the six drawn numbers are among these 15, at least one line matches 3.\n\n",
-                 o.next_night.c_str(), nums.c_str(), w.lines.size(), w.lines.size() * 2);
-    std::fprintf(c, "line,n1,n2,n3,n4,n5,n6\n");
-    for (size_t l = 0; l < w.lines.size(); l++) {
-        std::fprintf(a, "Line %2zu:", l + 1); std::fprintf(c, "%zu", l + 1);
-        for (int i = 0; i < POOL; i++) if (w.lines[l] >> i & 1) { std::fprintf(a, " %3d", i + 1); std::fprintf(c, ",%d", i + 1); }
-        std::fprintf(a, "\n"); std::fprintf(c, "\n");
-    }
-    std::fclose(a); std::fclose(c);
-}
-
-
 // ---------------------------------------------------------------- validation: what it finds when there is something to find
 struct Val { double delta; bool machine; Mask planted; double oracle4; Outcome o; };
 inline std::string most_used_machine(const std::vector<Round>& R, int* uses = nullptr) {
@@ -526,7 +511,7 @@ inline std::vector<std::pair<double, bool>> validation_cases(const std::string& 
     }
     return out;
 }
-// Case v: the real schedule, every round drawn ball by ball from a machine with six planted numbers 1 + d times likelier
+// Case v: the real schedule, every round drawn ball by ball from a machine with PICK planted numbers 1 + d times likelier
 // (on every machine, or on the most used one only), then the whole pipeline on it
 inline Val validate(const std::vector<Round>& R, const Config& C, Backend& be, double d, bool on_machine, size_t v) {
     int most = 0; const std::string target = most_used_machine(R, &most);
@@ -555,24 +540,55 @@ inline Val validate(const std::vector<Round>& R, const Config& C, Backend& be, d
     return {d, on_machine, planted, oracle, run(S, C, be, false)};
 }
 
-// ---------------------------------------------------------------- the results, the report
-// The real run (real: null when not run) with its six-month record, its next wheel and, being the real draws, the
-// conditional part's tables; the reverse-engineering test; every validation case
-inline void write_results(FILE* f, const Config& C, const char* backend, const std::vector<Round>& R, const Outcome* real, const ReverseResult& rev, const std::vector<Val>& vals) {
-    const double p4 = fair_p4(), p3 = fair_p_line3();
+// ---------------------------------------------------------------- the whole study of a pool, and its results
+struct Study { Outcome real; ReverseResult rev; std::vector<Val> vals; };
+inline std::unique_ptr<Backend> make_backend(const std::string& name) {
+    if (name == "cpu") return std::make_unique<CpuBackend>();
+    if (name == "threads") return std::make_unique<ThreadsBackend>();
+    std::fprintf(stderr, "unknown backend %s\n", name.c_str()); std::exit(2);
+}
+// The real run, the physical hypotheses ranked among fair histories with the same schedule, and every validation case,
+// each reported as it finishes
+inline Study study(const std::vector<Round>& R, const Config& C, Backend& be) {
+    const double p4 = fair_p4(), p3 = fair_p_line3(); Study S;
+    std::printf("backend %s; %zu rounds of %d from %d balls; %d particles; %d networks; %d radix experts; %d conditional rules; %d simulated draws per choice; chance: %d+ of %d %.4f, %d+ line %.4f\n",
+                be.name(), R.size(), PICK, POOL, C.particles, NETS, EXPERTS, CRULES, C.samples, HIT, SET, p4, LINE, p3);
+    std::fflush(stdout);
+    S.real = run(R, C, be, true);
+    print_outcome("real draws", S.real, p4, p3);
+    std::printf("  set for %s: %s (conditional variance in an elliptic conformal geometry)\n", S.real.next_night.c_str(), mask_json(S.real.next15).c_str());
+    std::fflush(stdout);
+    if (C.nulls > 0) {
+        S.rev = reverse_test(R, C.nulls, stream(C.seed, 9000), be);
+        std::printf("reverse-engineering, evidence against fair (nats) vs %d fair histories with the real machines and ball sets:\n", C.nulls);
+        for (int h = 0; h < NHYP; h++) std::printf("  %-14s %+8.2f  (fair: mean %+.2f, 95%% %+.2f)  p %.3f  scale %.3f\n", HYP_NAMES[h], S.rev.evidence[h], S.rev.null_mean[h], S.rev.null_p95[h], S.rev.p[h], S.rev.tau[h]);
+        std::fflush(stdout);
+    }
+    const std::string target = most_used_machine(R);
+    for (auto [d, on_machine] : validation_cases(C.validate)) {
+        S.vals.push_back(validate(R, C, be, d, on_machine, S.vals.size())); const Val& v = S.vals.back();
+        char label[96]; std::snprintf(label, sizeof label, "simulated machine, %d numbers +%.0f%%%s", PICK, 100 * d, on_machine ? (" on " + target + " only").c_str() : "");
+        print_outcome(label, v.o, p4, p3);
+        std::printf("  planted %s; knowing them, the best %d hold %d+ in %.2f%% of rounds\n", mask_json(v.planted).c_str(), SET, HIT, 100 * v.oracle4);
+        std::fflush(stdout);
+    }
+    return S;
+}
+// The real run with, being the real draws, the conditional part's tables, and for a game of its own its six-month record
+// and its next wheel; the reverse-engineering test; every validation case
+inline void write_results(FILE* f, const Config& C, const char* backend, const std::vector<Round>& R, const Study& S) {
+    const double p4 = fair_p4(), p3 = fair_p_line3(); const Outcome& real = S.real; const ReverseResult& rev = S.rev; const auto& vals = S.vals;
     std::fprintf(f, "{\n \"nested_mc\": {\"tol\": %g, \"k0\": %d, \"kmax\": %d},\n", C.nmc.tol, C.nmc.k0, C.nmc.kmax);
     std::fprintf(f, " \"backend\": \"%s\", \"particles\": %d, \"networks\": %d, \"radix_experts\": %d, \"samples\": %d, \"start\": \"%s\", \"rounds_total\": %zu, \"last_draw\": \"%s\",\n"
                     " \"chance\": {\"rate4\": %.6f, \"rate3\": %.6f},\n \"real\": {\n",
                  backend, C.particles, NETS, EXPERTS, C.samples, C.start.c_str(), R.size(), R.back().date.c_str(), p4, p3);
-    if (real) {
-        write_outcome(f, *real, p4, p3, "  ", &R);
+    write_outcome(f, real, p4, p3, "  ", &R);
+    if (PRICE) {
         // the wheel's real record over the last six months, round by round
-        const std::string& lastd = R.back().date; int y = std::stoi(lastd.substr(0, 4)), mo = std::stoi(lastd.substr(5, 2)) - 6;
-        if (mo < 1) { mo += 12; y--; }
-        char ym[64]; std::snprintf(ym, sizeof ym, "%04d-%02d", y, mo); const std::string from = ym + lastd.substr(7);
-        std::fprintf(f, ",\n  \"recent\": {\"from\": \"%s\", \"price\": 2, \"rounds\": [", from.c_str());
+        const std::string from = six_months_before(R.back().date);
+        std::fprintf(f, ",\n  \"recent\": {\"from\": \"%s\", \"price\": %d, \"rounds\": [", from.c_str(), PRICE);
         bool first = true;
-        for (auto& pl : real->played) {
+        for (auto& pl : real.played) {
             if (pl.date < from) continue;  // the same day six months before the last draw
             std::fprintf(f, "%s\n   {\"date\": \"%s\", \"round\": %d, \"machine\": \"%s\", \"ball_set\": \"%s\", \"draw\": %s, \"numbers\": %s, \"in15\": %d, \"best\": %d, \"lines3\": %d, \"prizes\": %d}",
                          first ? "" : ",", pl.date.c_str(), pl.slot + 1, pl.machine.c_str(), pl.ball_set.c_str(), mask_json(pl.draw).c_str(), mask_json(pl.set).c_str(),
@@ -580,14 +596,14 @@ inline void write_results(FILE* f, const Config& C, const char* backend, const s
             first = false;
         }
         std::fprintf(f, "]}");
-        std::fprintf(f, ",\n  \"next\": {\"night\": \"%s\", \"numbers\": %s, \"lines\": [", real->next_night.c_str(), mask_json(real->next15).c_str());
-        Wheel nw = wheel_of(real->next15);
+        std::fprintf(f, ",\n  \"next\": {\"night\": \"%s\", \"numbers\": %s, \"lines\": [", real.next_night.c_str(), mask_json(real.next15).c_str());
+        Wheel nw = wheel_of(real.next15);
         for (size_t l = 0; l < nw.lines.size(); l++) std::fprintf(f, "%s%s", l ? ", " : "", mask_json(nw.lines[l]).c_str());
         std::fprintf(f, "], \"weights\": [");
-        for (int i = 0; i < POOL; i++) std::fprintf(f, "%s%.7f", i ? ", " : "", real->next_q[i]);
-        std::fprintf(f, "]}\n");
+        for (int i = 0; i < POOL; i++) std::fprintf(f, "%s%.7f", i ? ", " : "", real.next_q[i]);
+        std::fprintf(f, "]}");
     }
-    std::fprintf(f, " },\n \"reverse\": {\"nulls\": %d, \"hypotheses\": {", rev.nulls);
+    std::fprintf(f, "\n },\n \"reverse\": {\"nulls\": %d, \"hypotheses\": {", rev.nulls);
     for (int h = 0; h < NHYP && rev.nulls; h++) std::fprintf(f, "%s\"%s\": {\"evidence\": %.4f, \"null_mean\": %.4f, \"null_p95\": %.4f, \"p\": %.4f, \"scale\": %.4f}", h ? ", " : "",
                                                HYP_NAMES[h], rev.evidence[h], rev.null_mean[h], rev.null_p95[h], rev.p[h], rev.tau[h]);
     std::fprintf(f, "}},\n \"validation\": [\n");
@@ -600,70 +616,4 @@ inline void write_results(FILE* f, const Config& C, const char* backend, const s
     }
     std::fprintf(f, " ]\n}\n");
 }
-inline std::string directory_of(const std::string& path) { const size_t s = path.rfind('/'); return s == std::string::npos ? "." : path.substr(0, s); }
-// The report: report_template.html, beside the report, with the results in place of its /*DATA*/null
-inline bool write_report(const std::string& results, const std::string& report) {
-    std::string tpl, json; const std::string slot = "/*DATA*/null";
-    if (!read_file(directory_of(report) + "/report_template.html", tpl) || !read_file(results, json) || tpl.find(slot) == std::string::npos) return false;
-    for (size_t p = 0; (p = json.find("</", p)) != std::string::npos; p += 3) json.replace(p, 2, "<\\/");  // never closes the page's script
-    tpl.replace(tpl.find(slot), slot.size(), "{\"assimilation\": " + json + "}");
-    std::ofstream out(report, std::ios::binary); out << tpl;
-    return bool(out);
-}
-
-// ---------------------------------------------------------------- the check of a finished run, and its summary
-// Before a run is published: every number in the results finite, the wheel 15 numbers in 15 lines of six for a night
-// after the last draw, its exports and the report carrying it. Returns what is wrong (nothing: ready).
-inline std::vector<std::string> check_run(const std::vector<Round>& R, const Outcome& o, const std::string& results, const std::string& exports, const std::string& report) {
-    std::vector<std::string> bad; std::string text;
-    if (!read_file(results, text)) bad.push_back("cannot read " + results);
-    bool quoted = false; std::string word;  // a bare word outside the strings that is not true, false, null or an exponent
-    for (size_t i = 0; i <= text.size(); i++) {
-        const char c = i < text.size() ? text[i] : ' ';
-        if (quoted) { if (c == '\\') i++; else if (c == '"') quoted = false; continue; }
-        if (std::isalpha(static_cast<unsigned char>(c))) { word += char(std::tolower(c)); continue; }
-        if (word == "nan" || word == "inf") { bad.push_back(results + " holds " + word); break; }
-        word.clear(); quoted = c == '"';
-    }
-    if (!(o.next_night > R.back().date)) bad.push_back("the wheel is for " + o.next_night + ", not after the last draw " + R.back().date);
-    const Wheel w = wheel_of(o.next15);
-    if (std::popcount(o.next15) != SET) bad.push_back("the wheel's numbers are " + mask_json(o.next15));
-    if (w.lines.size() != 15 || !std::all_of(w.lines.begin(), w.lines.end(), [&](Mask l) { return std::popcount(l) == PICK && !(l & ~o.next15); })) bad.push_back("the wheel's lines are not 15 lines of six of its numbers");
-    std::string csv, app, page; std::vector<Mask> lines;
-    if (read_file(exports + "/wheel.csv", csv)) {
-        std::stringstream ss(csv); std::string line; std::getline(ss, line);
-        while (std::getline(ss, line)) { std::stringstream ls(line); std::string cell; Mask m = 0; std::getline(ls, cell, ','); while (std::getline(ls, cell, ',')) m |= Mask(1) << (std::stoi(cell) - 1); lines.push_back(m); }
-    }
-    if (lines != w.lines) bad.push_back(exports + "/wheel.csv does not match the wheel");
-    if (!read_file(exports + "/wheel_app.txt", app) || app.find(o.next_night) == std::string::npos) bad.push_back(exports + "/wheel_app.txt is not for the wheel's night");
-    if (!read_file(report, page) || page.find(mask_json(o.next15)) == std::string::npos) bad.push_back(report + " does not carry the wheel");
-    return bad;
-}
-// The night's summary (markdown): the draws after draw `since` and how the wheel chosen before them did, the next wheel,
-// the backtest
-inline void write_summary(FILE* f, const std::vector<Round>& R, const Outcome& o, int since) {
-    const double p4 = fair_p4(); const Wheel w = wheel_of(o.next15);
-    std::string nums; for (int i = 0; i < POOL; i++) if (o.next15 >> i & 1) nums += (nums.empty() ? "" : " ") + std::to_string(i + 1);
-    std::fprintf(f, "## UK Lotto: wheel for %s\n\n", o.next_night.c_str());
-    bool any = false;
-    for (size_t t = 0; t < R.size(); t++) {
-        if (R[t].draw_no <= since) continue;
-        if (!any) std::fprintf(f, "### New draws, and the wheel chosen before them\n\n| Draw | Date | Round | Machine | Set | Drawn, in order | Among the 15 | Best line | Prizes |\n|---|---|---|---|---|---|---|---|---|\n");
-        any = true;
-        int slot = 0; while (slot < int(t) && R[t - slot - 1].date == R[t].date) slot++;
-        const Played* p = nullptr; for (auto& pl : o.played) if (pl.date == R[t].date && pl.slot == slot) p = &pl;
-        std::string order; for (int k = 0; k < PICK; k++) order += (k ? ", " : "") + std::to_string(R[t].order[k] + 1);
-        std::fprintf(f, "| %d | %s | %d | %s | %s | %s | ", R[t].draw_no, R[t].date.c_str(), slot + 1, R[t].machine.c_str(), R[t].ball_set.c_str(), order.c_str());
-        if (p) std::fprintf(f, "%d | %d | £%d |\n", std::popcount(p->draw & p->set), p->best, p->money); else std::fprintf(f, "– | – | – |\n");
-    }
-    std::fprintf(f, any ? "\n" : "No new draws since the last run.\n\n");
-    std::fprintf(f, "### The wheel for %s\n\n**%s**: %zu lines, £%zu a draw.\nThe 15 numbers the conditional variance encoding in an elliptic conformal geometry scores highest. Over the backtest's %d rounds: 4+ among them in %d, a 3+ line in %d, £%d in prizes.\n\n",
-                 o.next_night.c_str(), nums.c_str(), w.lines.size(), 2 * w.lines.size(), o.wheel.rounds, o.wheel.hits4, o.wheel.line3, o.wheel.money);
-    std::fprintf(f, "### Backtest, %d rounds from %s\n\n| Forecast | 4+ of 15 | p | Log score vs fair (nats) | Weight |\n|---|---|---|---|---|\n", o.rounds, o.first_night.c_str());
-    for (int m = 0; m < MODELS; m++) {
-        const Tally& T = o.t[m]; double s = 0; for (double d : T.diff) s += d;
-        char wt[32] = "–"; if (m < PARTS) std::snprintf(wt, sizeof wt, "%.1f%%", 100 * o.alpha[m]);
-        std::fprintf(f, "| %s | %.2f%% | %.3f | %+.2f | %s |\n", MODEL_NAMES[m], 100.0 * T.hits4 / T.rounds, binom_sf(T.rounds, T.hits4, p4), s, wt);
-    }
-    std::fprintf(f, "\nReport: https://svr-net.github.io/lotto/\n");
-}
+}  // namespace GAME

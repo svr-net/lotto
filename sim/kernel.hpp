@@ -1,6 +1,6 @@
 // The fused Monte Carlo kernel, shared by the native driver (assimilate.cpp) and the browser build (web.cpp).
 //
-// One pass per simulated path draws its rounds (six of 59 balls, uniformly or in proportion to weights that can
+// One pass per simulated path draws its rounds (PICK of POOL balls, uniformly or in proportion to weights that can
 // learn from the path's own draws), scores every line with AND + popcount on 64-bit masks and, at each checkpoint,
 // adds the path's totals straight into one flat histogram (Layout). Nothing per path is stored, so a job of any
 // size returns a few kilobytes, and every statistic the drivers need (means, quantiles, ranks, shares) is read
@@ -19,8 +19,10 @@
 #include <functional>
 #include <vector>
 
-constexpr int POOL = 59, PICK = 6, MAX_CHECKPOINTS = 4;
-constexpr int PAY[7] = {0, 0, 2, 30, 140, 1750, 0};  // fixed prizes per line by matches; 2 = a free Lucky Dip
+#include "games.hpp"
+
+namespace GAME {
+constexpr int MAX_CHECKPOINTS = 4;
 constexpr uint32_t MONEY_BINS = 8192;                // money histogram: 2 a bin (every prize is even); the last bin holds the rest
 using Mask = uint64_t;                               // bit n-1 set for number n
 struct Wheel { std::vector<Mask> lines; Mask set = 0; };
@@ -101,7 +103,7 @@ inline void run_paths(const Job& j, const Layout& L, int from, int to, uint32_t*
             int best = 0;
             for (size_t l = 0; l < nl; l++) { int m = std::popcount(draw & lines[l]); money += PAY[m]; best = std::max(best, m); }
             int k = std::popcount(draw & set);
-            prize += best >= 3; hits4 += k >= 4;
+            prize += best >= LINE; hits4 += k >= HIT;
             if (round == 1) h[L.k1() + k]++;
             for (; ck < nck && cks[ck] == round; ck++) {
                 uint32_t b = std::min(money / 2, MONEY_BINS - 1);
@@ -226,3 +228,4 @@ inline GpuPlan gpu_plan(const Job& j) {
     g.weights = j.weights; g.workgroups = (uint32_t(j.paths) + 63) / 64; g.hist_words = L.size();
     return g;
 }
+}  // namespace GAME

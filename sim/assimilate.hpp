@@ -15,11 +15,12 @@
 #include "data.hpp"
 #include "models.hpp"
 
+namespace GAME {
 inline double u53(Rng& r) { return double(r.next() >> 11) * (1.0 / 9007199254740992.0); }
 inline double gauss(Rng& r) { double u = std::max(1e-300, u53(r)), v = u53(r); return std::sqrt(-2 * std::log(u)) * std::cos(6.283185307179586 * v); }
 inline uint64_t stream(uint64_t a, uint64_t b, uint64_t c = 0) { Rng r{a ^ (b * 0x9E3779B97F4A7C15ull) ^ (c * PATH_SEED)}; r.next(); return r.next(); }
 
-// log P(order | logits z): the six balls drawn one at a time, each in proportion to e^z among those left.
+// log P(order | logits z): the balls drawn one at a time, each in proportion to e^z among those left.
 // grad (optional) receives d log P / d z.
 inline double pl_logprob(const double* z, const Order& o, double* grad = nullptr) {
     double mx = z[0]; for (int i = 1; i < POOL; i++) mx = std::max(mx, z[i]);
@@ -187,21 +188,20 @@ inline Mixture filter_mixture(const Filter& f, Backend& be) {
     be.parallel(f.P, [&](int a, int b) { for (int p = a; p < b; p++) { m.w[p] = f.weight(p); softmax(f.theta(p), &m.q[size_t(p) * POOL]); } });
     return m;
 }
-// ---------------------------------------------------------------- choosing the 15
-// The 3-if-4 wheel has a 3+ line whenever 4 of the six are among its 15, so the 15 to play are those most likely to
-// hold 4+. Hill-climb by single swaps on simulated draws: the gain of swapping a (in) for b (out) counts the draws
-// with 3 of the 15 that hold b but not a (they rise to 4) less those with exactly 4 that hold a but not b (they
-// fall to 3), so each pass is exact on the samples and costs one sweep.
-inline int count4(const std::vector<Mask>& draws, Mask set) { int n = 0; for (Mask d : draws) n += std::popcount(d & set) >= 4; return n; }
-inline Mask best_fifteen(const std::vector<Mask>& draws, Mask set, int max_swaps = 60) {
+// ---------------------------------------------------------------- choosing the set
+// The wheel has a line with LINE matches whenever HIT of the drawn are among its set, so the numbers to play are those
+// most likely to hold HIT (UK Lotto: 15 numbers, 4 of the six). Hill-climb by single swaps on simulated draws: the gain
+// of swapping a (in) for b (out) counts the draws one short of HIT that hold b but not a (they reach it) less those with
+// exactly HIT that hold a but not b (they fall short), so each pass is exact on the samples and costs one sweep.
+inline Mask best_set(const std::vector<Mask>& draws, Mask set, int max_swaps = 60) {
     for (int it = 0; it < max_swaps; it++) {
         static thread_local int gain[POOL][POOL];
         for (auto& row : gain) std::fill(row, row + POOL, 0);
         for (Mask d : draws) {
             int k = std::popcount(d & set);
-            if (k == 3) {
+            if (k == HIT - 1) {
                 for (Mask in = d & ~set; in; in &= in - 1) for (Mask out = set & ~d; out; out &= out - 1) gain[std::countr_zero(out)][std::countr_zero(in)]++;
-            } else if (k == 4) {
+            } else if (k == HIT) {
                 Mask others = ~set & ~d & ((Mask(1) << POOL) - 1);
                 for (Mask out = d & set; out; out &= out - 1) for (Mask in = others; in; in &= in - 1) gain[std::countr_zero(out)][std::countr_zero(in)]--;
             }
@@ -224,13 +224,13 @@ inline Mask top_set(const std::array<double, POOL>& q, int k) {  // the k larges
 }
 
 // ---------------------------------------------------------------- exact chance rates and tests
-inline double fair_p4() { double p = 0; for (int k = 4; k <= PICK; k++) p += fair_k(SET, k); return p; }
-inline double fair_p_line3() {  // a 3-if-4 wheel holds a 3+ line: every subset of its 15 points, weighted by the ways to fill the rest
-    uint32_t lines[15]; for (int l = 0; l < 15; l++) { lines[l] = 0; for (int i : W34[l]) lines[l] |= 1u << i; }
+inline double fair_p4() { double p = 0; for (int k = HIT; k <= PICK; k++) p += fair_k(SET, k); return p; }  // HIT or more among any SET numbers
+inline double fair_p_line3() {  // LINE or more on some line: every subset of the wheel's points, weighted by the ways to fill the rest
+    uint32_t lines[LINES]; for (int l = 0; l < LINES; l++) { lines[l] = 0; for (int i : DESIGN[l]) lines[l] |= 1u << i; }
     double hit = 0;
     for (uint32_t s = 0; s < (1u << SET); s++) {
         int k = std::popcount(s); if (k > PICK) continue;
-        bool any = false; for (uint32_t l : lines) any |= std::popcount(l & s) >= 3;
+        bool any = false; for (uint32_t l : lines) any |= std::popcount(l & s) >= LINE;
         if (any) hit += choose(POOL - SET, PICK - k);
     }
     return hit / choose(POOL, PICK);
@@ -287,3 +287,4 @@ inline double sign_flip_p(const std::vector<double>& d, int B, uint64_t seed) { 
     for (int b = 0; b < B; b++) { double s = 0; for (double x : d) s += (r.next() >> 63) ? x : -x; ge += s >= obs - 1e-12; }
     return (ge + 1.0) / (B + 1.0);
 }
+}  // namespace GAME
