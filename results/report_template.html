@@ -44,7 +44,8 @@ p b, li b { color: var(--fg); }
 table.words td { white-space: normal; text-align: left; }
 table.words th { text-align: left; }
 table.words td:first-child { font-weight: 600; min-width: 9rem; }
-#sim, #trial { display: grid; gap: 8px; }
+#sim, .trial { display: grid; gap: 8px; }
+.trials .balls { justify-content: flex-start; } .trials tr:has(+ tr:not(.first)) td { border-bottom: 0; padding-bottom: 0; } .trials td { vertical-align: bottom; } .trials :is(td, th):nth-child(2) { text-align: left; }
 #sim-run { font: 600 0.9rem var(--body); padding: 8px 14px; border-radius: 999px; border: 1px solid var(--s2); background: var(--surface); color: var(--fg); cursor: pointer; }
 h1, h2 { font-family: var(--display); text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
 h1 { font-size: clamp(2rem, 5vw, 3rem); font-weight: 750; line-height: 1.05; }
@@ -182,7 +183,7 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
 <section>
   <h2>The model's checks</h2>
   <dl>
-    <dt>Two ways of choosing the stars, side by side</dt><dd>A trial on the EuroMillions tab. The played stars come from the model as it learns from draw to draw. The recalibrated ones come from the same model after working backwards: a correction to its settings that best explains the stars drawn so far. Both are chosen before each draw, and only draws from 29 December 2026 count, the first after the trial was set up.</dd>
+    <dt>Two ways of choosing, side by side</dt><dd>A trial on each game's tab: a second set of numbers, chosen before every draw and never played. For UK Lotto, the neural networks' forecast joins the four models that choose the 15, with two votes beside their one each; it counts from 30 December 2026. For the Lucky Stars, the same model is recalibrated by working backwards: a correction to its settings that best explains the stars drawn so far; it counts from 29 December 2026. Earlier draws are left out, because they were used to choose which version to try.</dd>
     <dt>How the machines make the numbers</dt><dd>Tests each physical cause against the real draws, then against 100 simulated histories with no such cause but the same machines and dates. A cause stands out only if the real draws score above nearly all the simulated ones.</dd>
     <dt>Simulated machine with likelier numbers planted</dt><dd>Runs the whole program on made-up draws in which some numbers were made likelier by a known amount. It shows how large a leaning must be before the program finds it. "Knowing the bias" is what the best choice would reach if it were told which numbers were planted.</dd>
   </dl>
@@ -240,6 +241,12 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
     <h2>How the play has done</h2>
     <div class="table-wrap"><table class="years"></table></div>
     <p class="note" data-x="yearsNote"></p>
+    <div class="trial">
+      <h3 class="h3">Two ways of choosing, side by side</h3>
+      <p data-x="trialLede"></p>
+      <div class="table-wrap"><table class="trials"></table></div>
+      <p class="note" data-x="trialNote"></p>
+    </div>
   </section>
   <section>
     <div class="eyebrow">The model behind it</div>
@@ -261,12 +268,6 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
   </section>
 </template>
 
-<div id="trial">
-  <h3 class="h3">Two ways of choosing the stars, side by side</h3>
-  <p>The stars played, beside the four a recalibrated model would choose. The recalibrated stars are a trial: they are recorded for every new draw and never change the play.</p>
-  <div class="table-wrap"><table id="trial-table"></table></div>
-  <p class="note" id="trial-note"></p>
-</div>
 
 <div id="sim">
   <div class="picks5-head"><button id="sim-run" type="button">Simulate the next year on this device</button><span class="note" id="sim-status"></span></div>
@@ -296,6 +297,7 @@ const GAMES = {
     pools: { main: { label: "Numbers", results: A, unit: "number", set: "4+ of 15", line: "3+ line" } },
     lede: "The 15 numbers that conditional variance encoded in an elliptic conformal geometry scores highest, learned from every draw since October 2015, when the numbers became 59. Whenever 4 of the six drawn are among the 15, at least one line matches 3 of them.",
     paid: "paid the fixed prizes", files: ["wheel_app.txt", "wheel.csv"],
+    trial: { ...A.real.trial, name: "Neural net", hits: 4, lede: "The 15 numbers played, beside the 15 chosen when the neural networks' forecast votes too. The second set is a trial: it is recorded for every new draw and never changes the play." },
   },
   euromillions: E && {
     eyebrow: "EuroMillions · 5 of 50 and 2 Lucky Stars of 12", name: "EuroMillions", set: 12, of: "five", stars: 4, what: "12 numbers and 4 Lucky Stars", pence: 2, price: E.price,
@@ -303,6 +305,7 @@ const GAMES = {
     pools: { main: { label: "Main numbers", results: E.main, unit: "number", set: "4+ of 12", line: "3+ line" }, lucky_stars: { label: "Lucky Stars", results: E.lucky_stars, unit: "star", set: "2 of 4", line: "2-star line" } },
     lede: "The numbers and the Lucky Stars (square) that conditional variance encoded in an elliptic conformal geometry scores highest, learned from every draw since February 2004 for the numbers and since September 2016, when the stars became 12, for the stars. Whenever 4 of the five drawn are among the 12, at least one line matches 3 of them; every pair of the 4 stars is on two lines.",
     paid: "paid what each prize tier paid UK winners that night", files: ["euromillions_app.txt", "euromillions.csv"],
+    trial: { ...E.trial, name: "Recalibrated", cls: "star", hits: 2, lede: "The Lucky Stars played, beside the four a recalibrated model would choose. The second set is a trial: it is recorded for every new draw and never changes the play." },
   },
 };
 function showGame(id, g) {
@@ -331,6 +334,17 @@ function showGame(id, g) {
   q(".years").innerHTML = table(["Year", "Draws", "Caught", `4+ of ${g.set}`, "3+ line", ...only("Stars", "Both stars"), "Paid", "Cost", "Prizes", "Net"], [...Object.entries(g.years), ["All", g.wheel]].map(([y, t]) =>
     tr([y, count(t.rounds), count(t.caught), t.hits4, t.line3, ...(S ? [count(t.caught_stars), t.stars2] : []), t.paid, gbp(t.cost), gbp(t.prizes), gbp(t.prizes - t.cost)], y === "All" ? "ens" : "")));
   say("yearsNote", `Caught: drawn numbers among the ${g.set}.${S ? ` Stars: drawn stars among the ${S}.` : ""} Paid: draws in which some line won a prize.`);
+
+  // the trial beside the play: both sets on every draw since it was set up, and for the next one
+  const T = g.trial, sets = [["Played", "played"], [T.name, "trial"]], priced = T.rounds.some((r) => r.prizes), held = (r, k) => r.drawn.filter((n) => r[k].includes(n)).length;
+  const set = (ns, drawn = []) => `<div class="balls drawn">${small(ns, drawn, T.cls ? T.cls + " " : "")}</div>`, when = (d) => day(d, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  say("trialLede", T.lede);
+  const line = (date, name, balls, caught = "", prizes = "") => tr([(date && `<b>${date}</b><br>`) + name, balls, caught, ...(priced ? [prizes] : [])], date ? "first" : "");
+  q(".trials").innerHTML = table(["Draw", T.cls ? "Stars" : "Numbers", "Caught", ...(priced ? ["Prizes"] : [])], [
+    ...sets.map(([name, k], i) => line(i ? "" : `${when(X.night)} <span class="muted">next</span>`, name, set(T.next[k]))),
+    ...T.rounds.slice().reverse().flatMap((r) => [line(when(r.date), "Drawn", set(r.drawn)), ...sets.map(([name, k], i) => line("", name, set(r[k], r.drawn), good(held(r, k), held(r, k) >= T.hits), priced && gbp(r.prizes[i])))])]);
+  say("trialNote", T.rounds.length ? `Rounds so far: ${count(T.rounds.length)}. ` + sets.map(([name, k], i) => `${name}: ${T.rounds.reduce((s, r) => s + held(r, k), 0)} caught, ${T.hits}${T.hits < 4 ? "" : " or more"} in ${T.rounds.filter((r) => held(r, k) >= T.hits).length}${priced ? `, a 3+ line in ${T.rounds.filter((r) => r.best[i] >= 3).length}, ${gbp(T.rounds.reduce((s, r) => s + r.prizes[i], 0))} in prizes` : ""}.`).join(" ")
+    : `The record starts with the draw of ${day(T.from, full)}.`);
 
   const first = Object.values(g.pools)[0].results;
   say("modelLede", `The particle filter, ${first.networks} neural networks, ${first.radix_experts} radix strategies, the reverse-engineered machine, the conditional rules and their mixture, each forecasting every draw since ${day(first.real.first_night, { month: "long", year: "numeric" })} from the draws before it. About explains each one and every column.`);
@@ -363,16 +377,6 @@ function showGame(id, g) {
 }
 for (const [id, g] of Object.entries(GAMES)) if (g) showGame(id, g); else { $(`#tabs a[href="#${id}"]`).remove(); $(`main[data-tab="${id}"]`).remove(); }
 $('main[data-tab="lotto"] .play').append($("#sim"));
-if (!E) $("#trial").remove(); else (function () {  // the Lucky Stars' recalibration trial, under EuroMillions' record
-  const T = E.stars_trial, rounds = T.rounds, small = (ns, drawn = []) => `<div class="balls drawn">${ns.map((n) => ball(n, `small star${drawn.includes(n) ? " hit" : ""}`)).join("")}</div>`;
-  const among = (r, k) => r.drawn.filter((n) => r[k].includes(n)).length;
-  const total = (k) => `${rounds.reduce((s, r) => s + among(r, k), 0)} caught, both in ${rounds.filter((r) => among(r, k) === 2).length}`;
-  $("#trial-table").innerHTML = table(["Draw", "Drawn", "Stars played", "Caught", "Recalibrated", "Caught"], [
-    tr([`${day(E.next.night, { weekday: "short", day: "numeric", month: "short" })} <span class="muted">next</span>`, "–", small(T.next.played), "–", small(T.next.recalibrated), "–"]),
-    ...rounds.slice().reverse().map((r) => tr([day(r.date, { weekday: "short", day: "numeric", month: "short", year: "numeric" }), small(r.drawn), small(r.played, r.drawn), among(r, "played"), small(r.recalibrated, r.drawn), among(r, "recalibrated")]))]);
-  $("#trial-note").textContent = rounds.length ? `${count(rounds.length)} draws so far. Stars played: ${total("played")}. Recalibrated: ${total("recalibrated")}.` : `The record starts with the draw of ${day(T.from, full)}.`;
-  $('main[data-tab="euromillions"] .years').closest("section").append($("#trial"));
-})();
 
 // ---------- About: the rules in plain words, and how far the data goes
 $("#about-rules").innerHTML = table(["Rule", "What it asks about a number"], [

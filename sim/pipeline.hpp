@@ -115,8 +115,14 @@ inline Calib calibrate_(const Tally& T, double p4, uint64_t seed) {
     c.p_event = sign_flip_p(d, 20000, seed);
     return c;
 }
-struct Played {  // one real round as the wheel played it: chosen before the night, scored after
-    std::string date; std::string machine, ball_set; Mask draw, set, trial; int best = 0, money = 0, paid = 0, slot = 0;  // paid: lines that won a prize
+struct Score { int best = 0, money = 0, paid = 0; };  // a set's lines on a draw: the most numbers on one, the prizes, the lines that won one
+inline Score score(Mask draw, Mask set) {
+    Score s; for (Mask l : wheel_of(set).lines) { const int k = std::popcount(draw & l); s.money += PAY[k]; s.paid += PAY[k] > 0; s.best = std::max(s.best, k); }
+    return s;
+}
+struct Played : Score {  // one real round as the wheel played it: chosen before the night, scored after
+    std::string date, machine, ball_set; Mask draw, set, trial; int slot;  // trial: the set of the trial beside it (0: none)
+    Played(const Round& r, Mask s, Mask tr, int sl) : Score(score(r.draw, s)), date(r.date), machine(r.machine), ball_set(r.ball_set), draw(r.draw), set(s), trial(tr), slot(sl) {}
 };
 struct WheelTotals {  // the wheel over a stretch of rounds; paid: rounds in which some line won
     int rounds = 0, caught = 0, hits4 = 0, line3 = 0, money = 0, paid = 0;
@@ -192,7 +198,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
     double lw_net[NETS] = {}, lw_rad[EXPERTS] = {}, lw_mac[NMAC] = {}, lw_cond[CEXPERTS] = {}, lw[PARTS] = {};  // equal priors throughout
     Conditional cond;  // P(drawn | condition), learned on every real round
     EcgaWheel geo;     // the wheel: conditional variance in an elliptic conformal geometry
-    Recalibration recal;  // the trial beside it (0: none), recorded only
+    Recalibration recal;  // a trial beside it, recorded only
     std::vector<HypState> hyps; for (int h : MAC) hyps.emplace_back(h);
     std::vector<ContextModel> ctx; for (int h = 0; h <= PAIR; h++) ctx.emplace_back(h);
     std::vector<std::vector<std::string>> prev(PAIR + 1);  // last night's groups, per kind
@@ -285,7 +291,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         };
 
         const Mask wheel15 = geo.wheel(cond, cctx);  // the wheel tonight, before its rounds, over the forecast of its schedule
-        const Mask trial = RECALIBRATE > 0 ? recal.set(geo) : 0;
+        const Mask trial = RECALIBRATE > 0 ? recal.set(geo) : NET_VOTES > 0 ? geo.wheel_with(marginal(wm[2]), NET_VOTES) : 0;  // wm[2]: the networks
         if (next) {
             out.next15 = wheel15; out.next_trial = trial;
             out.next_night = night;
@@ -327,13 +333,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
         if (scored) {
             if (out.first_night.empty()) out.first_night = R[t0].date;
             out.last_night = R[t0].date; out.nights++; out.rounds += t1 - t0;
-            const Wheel ww = wheel_of(wheel15);  // the wheel, each round as it would have played
-            for (int t = t0; t < t1; t++) {
-                Played pl{R[t].date, R[t].machine, R[t].ball_set, R[t].draw, wheel15, trial, 0, 0, 0, t - t0};
-                for (Mask l : ww.lines) { const int k = std::popcount(R[t].draw & l); pl.money += PAY[k]; pl.paid += PAY[k] > 0; pl.best = std::max(pl.best, k); }
-                out.wheel.add(pl);
-                out.played.push_back(pl);
-            }
+            for (int t = t0; t < t1; t++) { out.played.emplace_back(R[t], wheel15, trial, t - t0); out.wheel.add(out.played.back()); }  // the wheel, each round as it would have played
             // every model's 15: its simulated draws (each sample already spread over the cores), then the hill climbs,
             // one model per core at once (each climb is serial; the result is the same as one after another)
             Mask sets[MODELS];
@@ -615,6 +615,10 @@ inline void write_results(FILE* f, const Config& C, const char* backend, const s
         std::fprintf(f, "], \"weights\": [");
         for (int i = 0; i < POOL; i++) std::fprintf(f, "%s%.7f", i ? ", " : "", real.next_q[i]);
         std::fprintf(f, "]}");
+        if (real.next_trial) {
+            std::fprintf(f, ",\n  \"trial\": ");
+            write_trial(f, TRIAL_FROM, real.next15, real.next_trial, real.played, [&](const Played& p) { const Score s = score(p.draw, p.trial); std::fprintf(f, ", \"best\": [%d, %d], \"prizes\": [%d, %d]", p.best, s.best, p.money, s.money); });
+        }
     }
     std::fprintf(f, "\n },\n \"reverse\": {\"nulls\": %d, \"hypotheses\": {", rev.nulls);
     for (int h = 0; h < NHYP && rev.nulls; h++) std::fprintf(f, "%s\"%s\": {\"evidence\": %.4f, \"null_mean\": %.4f, \"null_p95\": %.4f, \"p\": %.4f, \"scale\": %.4f}", h ? ", " : "",
