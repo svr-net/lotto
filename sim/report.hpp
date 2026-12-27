@@ -12,6 +12,17 @@ inline std::string numbers_text(uint64_t m, const char* between = " ") {  // the
 }
 inline std::string mask_json(uint64_t m) { return "[" + numbers_text(m, ", ") + "]"; }
 
+// The trial beside a play (games.hpp): every round from the draw `from` on with the balls drawn and the two sets chosen
+// before it, whatever `more` adds about the round, and the two sets for the next draw
+template <class Rounds, class More> void write_trial(FILE* f, const char* from, uint64_t next, uint64_t next_trial, const Rounds& rounds, More more) {
+    std::fprintf(f, "{\"from\": \"%s\", \"next\": {\"played\": %s, \"trial\": %s}, \"rounds\": [", from, mask_json(next).c_str(), mask_json(next_trial).c_str());
+    const char* sep = "\n"; for (auto& r : rounds) if (r.date >= from) {
+        std::fprintf(f, "%s {\"date\": \"%s\", \"drawn\": %s, \"played\": %s, \"trial\": %s", sep, r.date.c_str(), mask_json(r.draw).c_str(), mask_json(r.set).c_str(), mask_json(r.trial).c_str());
+        more(r); std::fprintf(f, "}"); sep = ",\n";
+    }
+    std::fprintf(f, "]}");
+}
+
 // The report: report_template.html, beside it, with both games' results, beside it too, in place of its /*DATA*/null
 // (null for a game with none yet)
 inline bool write_report(const std::string& report) {

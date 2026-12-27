@@ -7,6 +7,7 @@
 // Built with EuroMillions' two pools: g++ ... sim/tests.cpp sim/euro_main.cpp sim/euro_stars.cpp
 #include <filesystem>
 #include <functional>
+#include <unistd.h>
 
 #include "euromillions.hpp"
 #include "uk_lotto.hpp"
@@ -90,6 +91,12 @@ static void one_fifteen_number_wheel(const std::vector<Round>& R, const std::str
     CHECK(int(o.played.size()) == o.rounds && o.wheel.rounds == o.rounds && o.wheel.hits4 <= o.rounds && o.wheel.line3 <= o.rounds);
     { int caught = 0, money = 0; for (auto& p : o.played) { caught += std::popcount(p.draw & p.set); money += p.money; CHECK(std::popcount(p.set) == SET); }
       CHECK(caught == o.wheel.caught && money == o.wheel.money); }
+    // the trial with the networks' vote: 15 numbers beside the wheel's at every round, not always the same ones; its
+    // record holds the rounds from its first draw on
+    CHECK(std::popcount(o.next_trial) == SET && std::all_of(o.played.begin(), o.played.end(), [](auto& p) { return std::popcount(p.trial) == SET; }));
+    CHECK(std::any_of(o.played.begin(), o.played.end(), [](auto& p) { return p.trial != p.set; }));
+    { int rounds = 0; const std::string first = o.played.back().date, t = text_of([&](FILE* s) { write_trial(s, first.c_str(), o.next15, o.next_trial, o.played, [&](const Played&) { rounds++; }); });
+      CHECK(rounds == std::count_if(o.played.begin(), o.played.end(), [&](auto& p) { return p.date == first; }) && t.find("\"trial\": " + mask_json(o.next_trial)) != std::string::npos); }
     CHECK(std::abs(sum_of(o.mac, NMAC) - 1) < 1e-4 && std::abs(sum_of(o.alpha, PARTS) - 1) < 1e-4 && std::abs(sum_of(o.radix, EXPERTS) - 1) < 1e-4);
     // conditional probability, a part of the mixture: its experts weighted by their predictions, each rule's strength a distribution
     CHECK(std::abs(sum_of(o.cond_w, CEXPERTS) - 1) < 1e-4);

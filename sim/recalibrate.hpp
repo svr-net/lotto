@@ -1,7 +1,7 @@
 // A trial beside the wheel: its adaptive parameters recalibrated by reverse engineering, recorded and never played.
 //
 // The recalibrated parameters are each model's own plus a correction, the one that best explains the draws so far solved
-// backwards: the posterior mode under a prior N(0, RECALIBRATE^2) on every parameter (games.hpp; 0: a pool without the
+// backwards: the posterior mode under a prior N(0, RECALIBRATE^2) on every parameter (games.hpp; 0: a pool without this
 // trial). After each round one extended Kalman step: with J the scores' derivatives in the parameters (ecga.hpp's
 // kernel), p the softmax of the scores and y the balls drawn, the precision gains PICK J'(diag p - p p')J and the
 // correction moves by the precision's inverse times J'(y - PICK p).

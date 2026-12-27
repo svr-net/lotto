@@ -217,16 +217,15 @@ struct EcgaWheel {
         ecga::encode(c, cx, *tonight);
         return vote([&](int k, auto& s) { models[k].scores(*tonight, s); });
     }
-    // the 15 highest sums of the models' standardised scores; score(k, s) fills s with model k's
-    template <class F> Mask vote(F score) const {
-        std::array<double, POOL> q{}, s;
-        for (int k = ecga::MODELS - 1; k >= 0; k--) {
-            score(k, s);
-            double m = 0, v = 0; for (double x : s) m += x; m /= POOL; for (double x : s) v += (x - m) * (x - m);
-            const double sd = std::sqrt(v / POOL) + 1e-12; for (int i = 0; i < POOL; i++) q[i] += (s[i] - m) / sd;
-        }
+    // tonight's wheel with another forecast of the numbers among the voters: its log, counted `votes` times
+    Mask wheel_with(std::array<double, POOL> forecast, int votes) const {
+        auto q = total([&](int k, auto& s) { models[k].scores(*tonight, s); });
+        for (double& x : forecast) x = std::log(x);
+        add_vote(q, forecast, votes);
         return top_set(q, SET);
     }
+    // the 15 highest sums of the models' standardised scores; score(k, s) fills s with model k's
+    template <class F> Mask vote(F score) const { return top_set(total(score), SET); }
     // after the night: its encoding and draws join the history, and every model learns, one per core
     void learn(const std::vector<Round>& R, int t0, int t1) {
         history.push_back(std::make_unique<ecga::Enc>(*tonight));
@@ -236,5 +235,15 @@ struct EcgaWheel {
     }
     void release() { history.clear(); history.shrink_to_fit(); drawn.clear(); drawn.shrink_to_fit(); }  // the history once the run is over
     template <class F> double mean(F f) const { double s = 0; for (auto& m : models) s += f(m); return s / models.size(); }
+
+private:
+    static void add_vote(std::array<double, POOL>& q, const std::array<double, POOL>& s, int votes) {  // s standardised
+        double m = 0, v = 0; for (double x : s) m += x; m /= POOL; for (double x : s) v += (x - m) * (x - m);
+        const double sd = std::sqrt(v / POOL) + 1e-12; for (int i = 0; i < POOL; i++) q[i] += votes * ((s[i] - m) / sd);
+    }
+    template <class F> std::array<double, POOL> total(F score) const {
+        std::array<double, POOL> q{}, s; for (int k = ecga::MODELS - 1; k >= 0; k--) { score(k, s); add_vote(q, s, 1); }
+        return q;
+    }
 };
 }  // namespace GAME

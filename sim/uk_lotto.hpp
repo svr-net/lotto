@@ -26,6 +26,7 @@ inline std::vector<std::string> check_run(const std::vector<Round>& R, const Out
     if (!(o.next_night > R.back().date)) bad.push_back("the wheel is for " + o.next_night + ", not after the last draw " + R.back().date);
     const Wheel w = wheel_of(o.next15);
     if (std::popcount(o.next15) != SET) bad.push_back("the wheel's numbers are " + mask_json(o.next15));
+    if (std::popcount(o.next_trial) != SET) bad.push_back("the trial's numbers are " + mask_json(o.next_trial));
     if (w.lines.size() != LINES || !std::all_of(w.lines.begin(), w.lines.end(), [&](Mask l) { return std::popcount(l) == PICK && !(l & ~o.next15); })) bad.push_back("the wheel's lines are not 15 lines of six of its numbers");
     std::string app, page; std::vector<Mask> lines;
     for (auto& l : csv_numbers(exports + "/wheel.csv")) { Mask m = 0; for (int n : l) m |= Mask(1) << (n - 1); lines.push_back(m); }

@@ -25,7 +25,7 @@ struct Config {  // compute budget only, likewise
     }
 };
 
-struct PoolRound { std::string date, machine, ball_set; uint64_t draw, set, trial; };  // a scored round: the balls drawn, the set and the recalibration trial's chosen before its night (bit n - 1: number n; no trial: 0)
+struct PoolRound { std::string date, machine, ball_set; uint64_t draw, set, trial; };  // a scored round: the balls drawn, the set and the trial's (games.hpp) chosen before its night (bit n - 1: number n; no trial: 0)
 struct PoolStudy {
     std::string results;             // everything the engine learned and scored, as JSON
     std::vector<PoolRound> played;
