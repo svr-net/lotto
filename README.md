@@ -122,6 +122,7 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
 - `tests/web_sim_check.js`: the report in headless Chromium (Playwright), served as Pages serves it: no page errors,
   the simulator's WebAssembly and WebGPU give the same histograms, both games' tabs have the
   same sections and show their play, record and tables as the results have them, and About is there.
+- `mc/`: Monte Carlo option pricing in WGSL, with its own Dockerfile and [README](mc/README.md); separate from the games.
 
 ## Running
 
