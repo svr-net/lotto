@@ -1,6 +1,7 @@
 // EuroMillions as a game of two pools: 5 main numbers of 50 and 2 Lucky Stars of 12. The engine studies each pool on its
 // own (pool.hpp) and before every draw chooses 12 numbers and 4 stars; here they are played together as 12 lines of 5 + 2:
-//   numbers   a "3 if 4" design: whenever 4 of the five drawn are among the 12, some line holds 3 of them
+//   numbers   a "3 if 4" design: whenever 4 of the five drawn are among the 12, some line holds 3 of them; no two lines
+//             share three numbers, so the 12 lines hold 120 different threes, the most they can
 //   stars     every pair of the 4 on two lines (l and l + 6, which share one number): whenever both stars drawn are among
 //             the 4, two lines hold both
 // Every scored draw is priced with what each UK winner of a tier won that night (data/euromillions_full.csv), not with an
