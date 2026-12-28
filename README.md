@@ -27,9 +27,9 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
   - `euromillions.cpp`: EuroMillions' driver. It studies the main numbers (every draw since 2004) and the Lucky Stars
     (every draw since 27 September 2016, when they became 12) separately (`euro_main.cpp`, `euro_stars.cpp`, over
     `engine.hpp` and `pool.hpp`), scored walk-forward from 2018. `euromillions.hpp` plays them together: the 12 numbers
-    and 4 stars the encoding scores highest, in 12 lines at £2.50, a "3 if 4" design whose lines carry every pair of the 4
-    stars twice. Every past draw is priced with what its tiers paid in the UK that night. Writes
-    `results/euromillions.json`, the exports and the report, then checks the run.
+    and 4 stars the encoding scores highest, in 12 lines at £2.50, a "3 if 4" design in which no two lines share three
+    numbers and the lines carry every pair of the 4 stars twice. Every past draw is priced with what its tiers paid in
+    the UK that night. Writes `results/euromillions.json`, the exports and the report, then checks the run.
   - `assimilate.cpp`: UK Lotto's driver, over `pipeline.hpp` and `uk_lotto.hpp`. Before every real draw night of the 59-ball era it makes six
     forecasts from the draws before it, and every round that night resets them:
     - a Rao-Blackwellised particle filter (`assimilate.hpp`): the machine as a hidden state, its bias scale and drift
