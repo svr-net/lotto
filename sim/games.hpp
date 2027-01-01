@@ -41,7 +41,7 @@ constexpr int DESIGN[LINES][PICK] = {{1, 4, 5, 7, 8}, {0, 2, 8, 10, 11}, {1, 2, 
     {0, 1, 3, 9, 11}, {0, 3, 4, 6, 7}, {3, 5, 6, 8, 10}, {1, 6, 7, 10, 11}, {0, 5, 7, 9, 10}, {4, 6, 8, 9, 11}};  // no two lines share three numbers; lines l and l + 6, which take the same two stars, share one
 constexpr int PRICE = 0, PAY[PICK + 1] = {};
 constexpr int SHORT = 20, LONG = 100, OTHERS = 2, FIRST_DRAW = 1, DAYS[2] = {2, 5};
-constexpr int CROWD_VOTES = 4;
+constexpr int CROWD_VOTES = 8;
 constexpr double RECALIBRATE = 0; constexpr int NET_VOTES = 0; constexpr const char* TRIAL_FROM = "";
 constexpr const char *NUMBERS = "n1", *ORDER = "d1", *OTHER = "s1", *OTHER_RULE = "star last";
 }  // namespace euro_main
@@ -51,7 +51,7 @@ constexpr int POOL = 12, PICK = 2, SET = 4, LINES = 6, HIT = 2, LINE = 2;
 constexpr int DESIGN[LINES][PICK] = {{0, 1}, {2, 3}, {0, 2}, {1, 3}, {0, 3}, {1, 2}};  // every pair of the 4
 constexpr int PRICE = 0, PAY[PICK + 1] = {};
 constexpr int SHORT = 12, LONG = 60, OTHERS = 5, FIRST_DRAW = 941, DAYS[2] = {2, 5};
-constexpr int CROWD_VOTES = 4;
-constexpr double RECALIBRATE = 0.3; constexpr int NET_VOTES = 0; constexpr const char* TRIAL_FROM = "2027-01-01";
+constexpr int CROWD_VOTES = 8;
+constexpr double RECALIBRATE = 0.3; constexpr int NET_VOTES = 0; constexpr const char* TRIAL_FROM = "2027-01-05";
 constexpr const char *NUMBERS = "s1", *ORDER = "e1", *OTHER = "n1", *OTHER_RULE = "main last";
 }  // namespace euro_stars
