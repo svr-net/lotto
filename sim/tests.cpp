@@ -4,7 +4,7 @@
 //   tests [--csv data/uk_lotto_full.csv] [--euro-csv data/euromillions_full.csv] [--results results] [names of the tests to run only those]
 //
 // --results: the folder holding report_template.html. The page itself is tested in a browser by tests/web_sim_check.js.
-// Built with EuroMillions' two pools: g++ ... sim/tests.cpp sim/euro_main.cpp sim/euro_stars.cpp
+// Built with EuroMillions' two pools and its crowd: g++ ... sim/tests.cpp sim/euro_main.cpp sim/euro_stars.cpp sim/bin/crowd.a -Isim/bin
 #include <filesystem>
 #include <functional>
 #include <unistd.h>
@@ -120,7 +120,7 @@ static double planted_score(const PoolStudy& s) {  // the mixture's log score on
 }
 static void euromillions_play(const std::vector<Round>&, const std::string& csv, const std::string& results) {
     Config C = small("2026-06-01"); C.csv = csv; C.nulls = 0; C.validate = "";
-    const euromillions::Play P(csv, euro_main::study_pool(C), euro_stars::study_pool(C));
+    const euromillions::Play P(C);
     const std::string d = scratch_with_template(results), out = d + "/euromillions.json", report = d + "/report.html";
     FILE* f = create(out); euromillions::write_results(f, P); std::fclose(f);
     euromillions::write_exports(d, P); CHECK(write_report(report));
@@ -133,6 +133,9 @@ static void euromillions_play(const std::vector<Round>&, const std::string& csv,
     // the recalibration trial: 4 stars beside the play's at every draw, none for the numbers
     CHECK(std::all_of(P.stars.played.begin(), P.stars.played.end(), [](auto& r) { return std::popcount(r.trial) == 4; }));
     CHECK(P.numbers.next_trial == 0 && std::popcount(P.stars.next_trial) == 4);
+    // the play leans away from the crowd: over the record, both pools' sets are played less than the average ball
+    auto lean = [](const Crowd& crowd, const PoolStudy& s) { double all = 0; for (auto& r : s.played) { const auto& c = crowd.at(r.date); double in = 0, mean = 0; for (size_t i = 0; i < c.size(); i++) { in += (r.set >> i & 1) * c[i] / std::popcount(r.set); mean += c[i] / c.size(); } all += in - mean; } return all / s.played.size(); };
+    CHECK(lean(P.crowd.numbers, P.numbers) < -0.02 && lean(P.crowd.stars, P.stars) < -0.02);
     // the lines: 4 of the 12 always put 3 on one, no 3 are on two, and every pair of the 4 stars is on two
     std::vector<Mask> numbers; std::map<Mask, int> pairs; for (auto& l : P.next) { numbers.push_back(l.numbers); pairs[l.stars]++; }
     CHECK(any_four_put_three_on_a_line(P.numbers.next, numbers) && pairs.size() == 6);
@@ -151,9 +154,32 @@ static void euromillions_play(const std::vector<Round>&, const std::string& csv,
     CHECK(P.total.rounds > 50 && won > 0 && std::abs(won - P.total.prizes) < 1e-6);
     std::filesystem::remove_all(d);
 }
+// The crowd (crowd.synaptic), on the real draws with prizes made by a planted one: it is found for both pools, and what is
+// known before a draw owes nothing to that draw's prizes
+static void the_crowd_is_learned_from_the_prizes(const std::vector<Round>&, const std::string& csv) {
+    std::vector<euromillions::Draw> draws = euromillions::load_draws(csv);
+    std::mt19937_64 g(11); std::normal_distribution<double> N; std::vector<double> numbers(euro_main::POOL), stars(euro_stars::POOL);
+    for (auto* v : {&numbers, &stars}) for (double& x : *v) x = 0.15 * N(g);
+    for (auto& d : draws) for (int m = 1; m < 5; m++) for (int s = 0; s < 3; s++) if (d.prize[m][s] > 0) {
+        double held = 0.1 * N(g); for (uint64_t x = d.numbers; x; x &= x - 1) held += m / 5.0 * numbers[std::countr_zero(x)]; for (uint64_t x = d.stars; x; x &= x - 1) held += s / 2.0 * stars[std::countr_zero(x)];
+        d.prize[m][s] = std::exp(2.0 * m + s - held);
+    }
+    const euromillions::Crowds found = euromillions::crowds(draws);
+    auto alike = [](const std::vector<double>& a, const std::vector<double>& b) {  // their correlation
+        double ma = 0, mb = 0, ab = 0, aa = 0, bb = 0; for (size_t i = 0; i < a.size(); i++) { ma += a[i] / a.size(); mb += b[i] / b.size(); }
+        for (size_t i = 0; i < a.size(); i++) { ab += (a[i] - ma) * (b[i] - mb); aa += (a[i] - ma) * (a[i] - ma); bb += (b[i] - mb) * (b[i] - mb); } return ab / std::sqrt(aa * bb); };
+    const double n = alike(numbers, found.numbers.at("")), s = alike(stars, found.stars.at(""));
+    std::printf("    the crowd found beside the one planted, correlation: numbers %.3f, stars %.3f\n", n, s);
+    CHECK(n > 0.95 && s > 0.95);
+    CHECK(std::all_of(found.numbers.at(draws[0].date).begin(), found.numbers.at(draws[0].date).end(), [](double x) { return x == 0; }));
+    const std::string last = draws.back().date; for (auto& row : draws.back().prize) for (double& p : row) p *= 3;
+    const euromillions::Crowds after = euromillions::crowds(draws);
+    CHECK(after.numbers.at(last) == found.numbers.at(last) && after.stars.at(last) == found.stars.at(last) && after.numbers.at("") != found.numbers.at(""));
+}
 static void euromillions_finds_planted_numbers(const std::vector<Round>&, const std::string& csv) {
     Config C = small("2018-01-01"); C.csv = csv; C.nulls = 0; C.validate = "1";
-    const double numbers = planted_score(euro_main::study_pool(C)), stars = planted_score(euro_stars::study_pool(C));
+    const euromillions::Crowds crowd = euromillions::crowds(euromillions::load_draws(csv));
+    const double numbers = planted_score(euro_main::study_pool(C, crowd.numbers)), stars = planted_score(euro_stars::study_pool(C, crowd.stars));
     std::printf("    the mixture's log score with planted numbers twice as likely: %+.1f, stars %+.1f\n", numbers, stars);
     CHECK(numbers > 10 && stars > 5);
 }
@@ -356,6 +382,7 @@ int main(int argc, char** argv) {
         {"sources_are_read_as_the_csv_has_them", sources_are_read_as_the_csv_has_them, csv},
         {"euromillions_is_read_as_the_csv_has_it", euromillions_is_read_as_the_csv_has_it, euro},
         {"euromillions_play", [&](const std::vector<Round>& r, const std::string& e) { euromillions_play(r, e, results); }, euro},
+        {"the_crowd_is_learned_from_the_prizes", the_crowd_is_learned_from_the_prizes, euro},
         {"euromillions_finds_planted_numbers", euromillions_finds_planted_numbers, euro},
         {"conditional_finds_planted_events_and_not_fair_ones", conditional_finds_planted_events_and_not_fair_ones, ""},
         {"forward_differentials_match_finite_differences", forward_differentials_match_finite_differences, ""},

@@ -1,4 +1,4 @@
-// EuroMillions' driver: the engine on the main numbers, then on the Lucky Stars (euro_main.cpp, euro_stars.cpp), the two
+// EuroMillions' driver: how other players choose (crowd.synaptic), the engine on the main numbers, then on the Lucky Stars (euro_main.cpp, euro_stars.cpp), the two
 // played together (euromillions.hpp), written as the results, the play's exports and the report; then the run is checked
 // before anything is published. The options are assimilate's.
 //
@@ -16,9 +16,7 @@ int main(int argc, char** argv) {
         else if (a == "--since") since = std::stoi(v); else if (a == "--summary") summary = v;
         else if (!C.option(a, v)) { std::fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
-    std::printf("the main numbers\n"); PoolStudy numbers = euro_main::study_pool(C);
-    std::printf("the Lucky Stars\n"); PoolStudy stars = euro_stars::study_pool(C);
-    const euromillions::Play P(C.csv, std::move(numbers), std::move(stars));
+    const euromillions::Play P(C);
     print_play(P);
     FILE* f = create(out); write_results(f, P); std::fclose(f);
     if (exports != "none") write_exports(exports, P);

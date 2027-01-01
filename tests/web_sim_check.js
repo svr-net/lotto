@@ -81,6 +81,10 @@ server.listen(0, "127.0.0.1", async () => {
         }
         const T = g.trial;  // the next draw's two sets first, then three rows a round: drawn and both sets
         out.trial = rows(".trials") === 3 * T.rounds.length + 2 && nums(".trials tbody tr:nth-child(-n+2) .ball") === [...T.next.played, ...T.next.trial].join() && T.next.played.join() === (g.next.stars || g.next.numbers).join();
+        if (D[id]?.crowd) {  // the play's text names the five numbers and two stars other players hold most
+          const top = (c, k) => c.map((x, i) => [x, i + 1]).sort((a, b) => b[0] - a[0]).slice(0, k).map((x) => x[1]);
+          out.crowd = root.querySelector('[data-x="lede"]').textContent.split("hold most")[1]?.match(/\d+/g).join() === [...top(D[id].crowd.numbers, 5), ...top(D[id].crowd.stars, 2)].join();
+        }
         out.sections = [...root.querySelectorAll("h2, h3")].map((h) => h.textContent).join("|");
         return out;
       }, id);

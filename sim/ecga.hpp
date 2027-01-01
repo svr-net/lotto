@@ -27,6 +27,7 @@
 #pragma once
 #include <memory>
 #include <random>
+#include <span>
 #include <thread>
 
 #include "conditional.hpp"
@@ -211,6 +212,7 @@ struct EcgaWheel {
     std::vector<std::mt19937_64> rng;
     std::vector<std::unique_ptr<ecga::Enc>> history; std::vector<std::vector<Mask>> drawn;
     std::unique_ptr<ecga::Enc> tonight = std::make_unique<ecga::Enc>();
+    const std::vector<double>* crowd = nullptr;  // how much each number is played tonight, where known: every choice leans away from it (games.hpp, CROWD_VOTES)
     EcgaWheel() { for (int k = 0; k < ecga::MODELS; k++) rng.emplace_back(1000 + k); }
     // tonight's wheel, before its rounds
     Mask wheel(const Conditional& c, const Dist* cx) {
@@ -237,12 +239,13 @@ struct EcgaWheel {
     template <class F> double mean(F f) const { double s = 0; for (auto& m : models) s += f(m); return s / models.size(); }
 
 private:
-    static void add_vote(std::array<double, POOL>& q, const std::array<double, POOL>& s, int votes) {  // s standardised
+    static void add_vote(std::array<double, POOL>& q, std::span<const double> s, int votes) {  // s standardised
         double m = 0, v = 0; for (double x : s) m += x; m /= POOL; for (double x : s) v += (x - m) * (x - m);
         const double sd = std::sqrt(v / POOL) + 1e-12; for (int i = 0; i < POOL; i++) q[i] += votes * ((s[i] - m) / sd);
     }
     template <class F> std::array<double, POOL> total(F score) const {
         std::array<double, POOL> q{}, s; for (int k = ecga::MODELS - 1; k >= 0; k--) { score(k, s); add_vote(q, s, 1); }
+        if (crowd) add_vote(q, *crowd, -CROWD_VOTES);
         return q;
     }
 };

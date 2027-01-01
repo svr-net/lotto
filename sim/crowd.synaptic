@@ -1,0 +1,93 @@
+// How other EuroMillions players choose, reverse-engineered from what the winners were paid. A tier's prize is its share of the
+// stakes divided by its winners, so the prizes of a draw say how many people held its numbers. Written in Synaptic
+// (github.com/svr-net/synaptic) and built as a library that euromillions.hpp calls.
+//
+// A ball's crowd is how much more often than the others it is played, in logs. A tier won with m numbers and s stars has
+//   log winners = its usual level + m/5 (the crowds of the numbers drawn, summed) + s/2 (those of the stars) + noise
+// and is observed as minus the log of its prize. The crowds are learned by one Kalman step per prize from a prior
+// N(0, SPREAD^2) each; a tier's level and noise follow its own misses, at least as fast as LEVEL and NOISE say.
+// The balls: 50 main numbers, then 12 Lucky Stars. A draw: 5 numbers, then 2 stars.
+const MAINS = 50;
+const ALL = 62;
+const DRAWN = 7;
+const SPREAD = 0.3;
+const LEVEL = 0.05;
+const NOISE = 0.02;
+
+// The crowd of every ball and its covariance; of every tier the usual log winners, the variance about the forecast, and how
+// many prizes it has learned from.
+struct Crowd {
+  of: Vec,
+  doubt: List<Vec>,
+  level: Vec,
+  noise: Vec,
+  seen: Vec,
+}
+
+def zeros(n: Int) -> Vec {
+  var v: Vec = [];
+  for i in 0 .. n {
+    v.append(0.0);
+  }
+  return v;
+}
+
+def new_crowd(tiers: Int) -> Crowd {
+  var doubt: List<Vec> = [];
+  for i in 0 .. ALL {
+    var row = zeros(ALL);
+    row[i] = SPREAD * SPREAD;
+    doubt.append(row);
+  }
+  return Crowd(zeros(ALL), doubt, zeros(tiers), zeros(tiers), zeros(tiers));
+}
+
+// One prize of tier k: what the tier saw of every ball, and its log winners.
+def Crowd.learn(inout c: Crowd, k: Int, sight: Vec, winners: Float) {
+  if (c.seen[k] < 0.5) {
+    c.level[k] = winners - dot(c.of, sight);
+    c.noise[k] = 0.04;
+  }
+  let miss = winners - c.level[k] - dot(c.of, sight);
+  let way = matvec(c.doubt, sight);
+  let scale = dot(sight, way) + c.noise[k];
+  c.of += way * (miss / scale);
+  for i in 0 .. ALL {
+    c.doubt[i] -= way * (way[i] / scale);
+  }
+  c.seen[k] = c.seen[k] + 1.0;
+  c.level[k] = c.level[k] + max(LEVEL, 1.0 / c.seen[k]) * miss;
+  c.noise[k] = c.noise[k] + max(NOISE, 1.0 / (c.seen[k] + 1.0)) * (miss * miss - c.noise[k]);
+}
+
+// The crowd of every ball before each draw, and after the last: (draws + 1) x ALL values. `tiers` holds each tier's numbers
+// and stars matched; `drawn` the DRAWN balls of every draw, a star s as MAINS + s, all from 0; `prizes` what every tier paid
+// that draw, 0 where nobody won it or there was no such tier.
+export def crowd(tiers: List<Int>, drawn: List<Int>, prizes: List<Float>) -> List<Float> {
+  let count = len(tiers) / 2;
+  var c = new_crowd(count);
+  var before: List<Float> = [];
+  for x in c.of {
+    before.append(x);
+  }
+  for t in 0 .. len(drawn) / DRAWN {
+    for k in 0 .. count {
+      let prize = prizes[t * count + k];
+      if (prize > 0.0) {
+        var sight = zeros(ALL);
+        for i in 0 .. DRAWN {
+          let ball = drawn[t * DRAWN + i];
+          sight[ball] = match (ball < MAINS) {
+            true => float(tiers[2 * k]) / 5.0,
+            false => float(tiers[2 * k + 1]) / 2.0,
+          };
+        }
+        c.learn(k, sight, 0.0 - log(prize));
+      }
+    }
+    for x in c.of {
+      before.append(x);
+    }
+  }
+  return before;
+}
