@@ -147,7 +147,13 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
     <li><b>Uncertainty.</b> Alongside each score the program computes how much it would move if the number's estimates shifted by their own uncertainty (its forward derivative), and adjusts the score by a learned share of that.</li>
     <li><b>The choice.</b> Four such models are trained side by side and their scores added. The highest scoring numbers are the play. After each draw the models train on past draws picked evenly from the whole history.</li>
   </ol>
-  <p>EuroMillions does all this twice, once for the main numbers and once for the Lucky Stars.</p>
+  <p>EuroMillions does all this twice, once for the main numbers and once for the Lucky Stars, and then takes the other players into account.</p>
+</section>
+
+<section>
+  <h2>The other players</h2>
+  <p>A EuroMillions prize is shared among everyone who won it, so the same win pays more when fewer people hold the numbers drawn. What each tier paid after every draw since 2004 shows how many did. From that the program works out how much more or less often than average each number and star is played, always from earlier draws only.</p>
+  <p>The crowded numbers then lose points: this counts for four votes, as many as the four models together. The aim is bigger wins, not more of them. UK Lotto's smaller prizes are fixed amounts, so its play doesn't use this.</p>
 </section>
 
 <section>
@@ -183,7 +189,7 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
 <section>
   <h2>The model's checks</h2>
   <dl>
-    <dt>Two ways of choosing, side by side</dt><dd>A trial on each game's tab: a second set of numbers, chosen before every draw and never played. For UK Lotto, the neural networks' forecast joins the four models that choose the 15, with two votes beside their one each; it counts from 30 December 2026. For the Lucky Stars, the same model is recalibrated by working backwards: a correction to its settings that best explains the stars drawn so far; it counts from 29 December 2026. Earlier draws are left out, because they were used to choose which version to try.</dd>
+    <dt>Two ways of choosing, side by side</dt><dd>A trial on each game's tab: a second set of numbers, chosen before every draw and never played. For UK Lotto, the neural networks' forecast joins the four models that choose the 15, with two votes beside their one each; it counts from 30 December 2026. For the Lucky Stars, the same model is recalibrated by working backwards: a correction to its settings that best explains the stars drawn so far; it counts from 1 January 2027, when the play began to lean away from the crowd, and leans the same way. Earlier draws are left out, because they were used to choose which version to try.</dd>
     <dt>How the machines make the numbers</dt><dd>Tests each physical cause against the real draws, then against 100 simulated histories with no such cause but the same machines and dates. A cause stands out only if the real draws score above nearly all the simulated ones.</dd>
     <dt>Simulated machine with likelier numbers planted</dt><dd>Runs the whole program on made-up draws in which some numbers were made likelier by a known amount. It shows how large a leaning must be before the program finds it. "Knowing the bias" is what the best choice would reach if it were told which numbers were planted.</dd>
   </dl>
@@ -289,6 +295,8 @@ const full = { day: "numeric", month: "long", year: "numeric" };
 
 // ---------- the two games, in one shape: the play, its record, and the results of each pool of balls behind it
 const A = D.assimilation, E = D.euromillions;
+const most = (c, k) => c.map((x, i) => [x, i + 1]).sort((a, b) => b[0] - a[0]).slice(0, k).map((x) => x[1]), listed = (l) => `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`;
+const crowdText = (c) => `Prizes are shared among their winners, so the play leans away from what other players hold most: now the numbers ${listed(most(c.numbers, 5))} and the stars ${listed(most(c.stars, 2))}.`;
 const GAMES = {
   lotto: {
     eyebrow: "UK National Lottery · 6 of 59", name: "UK Lotto", set: 15, of: "six", what: "15 numbers", pence: 0, price: A.real.recent.price,
@@ -303,7 +311,7 @@ const GAMES = {
     eyebrow: "EuroMillions · 5 of 50 and 2 Lucky Stars of 12", name: "EuroMillions", set: 12, of: "five", stars: 4, what: "12 numbers and 4 Lucky Stars", pence: 2, price: E.price,
     next: E.next, wheel: E.wheel, years: E.years, recent: E.recent.rounds,
     pools: { main: { label: "Main numbers", results: E.main, unit: "number", set: "4+ of 12", line: "3+ line" }, lucky_stars: { label: "Lucky Stars", results: E.lucky_stars, unit: "star", set: "2 of 4", line: "2-star line" } },
-    lede: "The numbers and the Lucky Stars (square) that conditional variance encoded in an elliptic conformal geometry scores highest, learned from every draw since February 2004 for the numbers and since September 2016, when the stars became 12, for the stars. Whenever 4 of the five drawn are among the 12, at least one line matches 3 of them; every pair of the 4 stars is on two lines.",
+    lede: "The numbers and the Lucky Stars (square) that conditional variance encoded in an elliptic conformal geometry scores highest, learned from every draw since February 2004 for the numbers and since September 2016, when the stars became 12, for the stars. Whenever 4 of the five drawn are among the 12, at least one line matches 3 of them; every pair of the 4 stars is on two lines. " + crowdText(E.crowd),
     paid: "paid what each prize tier paid UK winners that night", files: ["euromillions_app.txt", "euromillions.csv"],
     trial: { ...E.trial, name: "Recalibrated", cls: "star", hits: 2, lede: "The Lucky Stars played, beside the four a recalibrated model would choose. The second set is a trial: it is recorded for every new draw and never changes the play." },
   },

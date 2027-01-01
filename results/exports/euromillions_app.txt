@@ -1,16 +1,16 @@
-EuroMillions: play for 2027-01-01 on 9 10 13 14 16 24 26 35 36 42 45 46 and Lucky Stars 2 4 5 8
+EuroMillions: play for 2027-01-01 on 26 35 36 37 41 42 43 45 46 47 48 49 and Lucky Stars 4 8 11 12
 12 lines, £30.00 a draw (£2.50 a line).
 Whenever 4 of the five drawn numbers are among the 12, some line holds 3 of them; whenever both stars are among the 4, two lines hold both.
 
-Line  1:  10  16  24  35  36   stars   2   4
-Line  2:   9  13  36  45  46   stars   5   8
-Line  3:  10  13  16  42  45   stars   2   5
-Line  4:  13  14  35  36  42   stars   4   8
-Line  5:  13  14  16  24  46   stars   2   8
-Line  6:   9  10  13  24  26   stars   4   5
-Line  7:   9  10  14  42  46   stars   2   4
-Line  8:   9  14  16  26  35   stars   5   8
-Line  9:  14  24  26  36  45   stars   2   5
-Line 10:  10  26  35  45  46   stars   4   8
-Line 11:   9  24  35  42  45   stars   2   8
-Line 12:  16  26  36  42  46   stars   4   5
+Line  1:  35  41  42  45  46   stars   4   8
+Line  2:  26  36  46  48  49   stars  11  12
+Line  3:  35  36  41  47  48   stars   4  11
+Line  4:  36  37  45  46  47   stars   8  12
+Line  5:  36  37  41  42  49   stars   4  12
+Line  6:  26  35  36  42  43   stars   8  11
+Line  7:  26  35  37  47  49   stars   4   8
+Line  8:  26  37  41  43  45   stars  11  12
+Line  9:  37  42  43  46  48   stars   4  11
+Line 10:  35  43  45  48  49   stars   8  12
+Line 11:  26  42  45  47  48   stars   4  12
+Line 12:  41  43  46  47  49   stars   8  11

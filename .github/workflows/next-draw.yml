@@ -3,7 +3,7 @@
 #
 # Lotto is drawn on Wednesday and Saturday evenings, EuroMillions on Tuesday and Friday (UK time). This runs late those
 # nights (UTC), and again the next morning in case lottery.co.uk had not posted the drawn order yet. Every run builds
-# sim/bin/fetch, assimilate, euromillions and tests (C++ only) and fetches both games; when nothing new has been posted
+# sim/bin/fetch, assimilate, euromillions and tests (C++, and crowd.synaptic) and fetches both games; when nothing new has been posted
 # it stops there. For a game with new draws it:
 #   1. appends them to the game's CSV in data/ (sim/bin/fetch, from lottery.co.uk);
 #   2. runs its driver (sim/bin/assimilate or euromillions, up to an hour): its results in results/, its exports and
@@ -46,11 +46,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p sim/bin
-          build() { g++ -std=c++20 -O3 -march=x86-64-v2 -Wall -Wextra -Werror -pthread -o "sim/bin/$1" "sim/$1.cpp" "${@:2}"; }
+          sh sim/synaptic.sh sim/bin/synaptic
+          sim/bin/synaptic/bin/synaptic build --lib sim/crowd.synaptic -o sim/bin/crowd
+          build() { g++ -std=c++20 -O3 -march=x86-64-v2 -Wall -Wextra -Werror -pthread -Isim/bin -o "sim/bin/$1" "sim/$1.cpp" "${@:2}"; }
           build fetch
           build assimilate
-          build euromillions sim/euro_main.cpp sim/euro_stars.cpp
-          build tests sim/euro_main.cpp sim/euro_stars.cpp
+          build euromillions sim/euro_main.cpp sim/euro_stars.cpp sim/bin/crowd.a
+          build tests sim/euro_main.cpp sim/euro_stars.cpp sim/bin/crowd.a
 
       - name: Fetch new draws
         id: fetch

@@ -6,7 +6,8 @@ walk-forward with forward differentials, beside the forecasts of a particle filt
 reverse-engineered machine, all learned from every real draw and scored walk-forward. The report is published at
 https://svr-net.github.io/lotto/, with a tab for each game and an About tab that explains everything on the page.
 
-Everything is C++: the pipeline, the fetcher, the run's check, the report and the tests.
+The pipeline, the fetcher, the run's check, the report and the tests are C++; how other EuroMillions players choose is
+learned in [Synaptic](https://github.com/svr-net/synaptic).
 
 ## What's here
 
@@ -20,16 +21,24 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
   order the balls and stars came out, the machine and ball set (unknown for 6 draws) and what one UK winner of each prize
   tier was paid (0: no UK winner or no such tier that night; the jackpot as it stood). `fetch --game euromillions`
   appends the new nights, and writes the whole file when there is none.
-- `sim/`: the C++, built on Alpine by `sim/Dockerfile`.
+- `sim/`: the sources, built by `sim/Dockerfile`.
   - One engine for every pool of balls: `games.hpp` holds each pool's sizes, windows, wheel design and columns (UK Lotto's
     59; EuroMillions' 50 main numbers, and its 12 Lucky Stars), and the engine's headers compile once per pool, in the
     namespace of the pool named by `GAME`. What follows is written for UK Lotto; the other pools run the same code.
   - `euromillions.cpp`: EuroMillions' driver. It studies the main numbers (every draw since 2004) and the Lucky Stars
     (every draw since 27 September 2016, when they became 12) separately (`euro_main.cpp`, `euro_stars.cpp`, over
     `engine.hpp` and `pool.hpp`), scored walk-forward from 2018. `euromillions.hpp` plays them together: the 12 numbers
-    and 4 stars the encoding scores highest, in 12 lines at £2.50, a "3 if 4" design in which no two lines share three
+    and 4 stars the encoding scores highest once the balls other players crowd onto are marked down, in 12 lines at £2.50, a "3 if 4" design in which no two lines share three
     numbers and the lines carry every pair of the 4 stars twice. Every past draw is priced with what its tiers paid in
     the UK that night. Writes `results/euromillions.json`, the exports and the report, then checks the run.
+  - `crowd.synaptic`: how other EuroMillions players choose, from what the winners were paid. A prize is its tier's pool
+    divided by its winners, so minus its log, less the tier's usual level, is the crowd of the balls drawn, each weighted
+    by the tier's matches; one Kalman step per prize learns all 62 balls' crowds, walk-forward. From 2018 on, its forecast
+    explains 58 to 78% of the variance of ten tiers' prizes (27 to 42% for 4 + 2). The crowd has four votes against a ball,
+    beside the wheel's four models (`CROWD_VOTES` in `games.hpp`). Every play since 2018 priced on all later draws, and
+    the tiers' wins held at the same numbers, prizes are 14% (± 1%) higher than without it, in both halves of the record;
+    leaning towards the crowd loses 8%. It is a Synaptic library (`crowd.a`, `crowd.h`) that `euromillions.hpp` calls;
+    `synaptic.sh` fetches the Synaptic release that builds it.
   - `assimilate.cpp`: UK Lotto's driver, over `pipeline.hpp` and `uk_lotto.hpp`. Before every real draw night of the 59-ball era it makes six
     forecasts from the draws before it, and every round that night resets them:
     - a Rao-Blackwellised particle filter (`assimilate.hpp`): the machine as a hidden state, its bias scale and drift
@@ -108,7 +117,8 @@ Everything is C++: the pipeline, the fetcher, the run's check, the report and th
   - `fetch.cpp`, `sources.hpp`: the fetcher and the two sources' readers (curl and string search).
   - `tests.cpp`: the tests: the pipeline on small budgets, a planted bias found and a fair machine left alone, a
     planted machine bias reverse-engineered, planted followers, pairs and triplets found by the conditional rules,
-    numbers drawn more often found by the wheel, its forward differentials against finite differences, one core
+    numbers drawn more often found by the wheel, its forward differentials against finite differences, a planted crowd
+    found from the prizes alone, one core
     against the lock-free threads, the wheel, EuroMillions' play priced line by line and its pools' planted numbers, the
     report and the runs' checks, the sources' readers, the dates and the exact tests.
   - `kernel.hpp`, `threads.hpp`, `models.hpp`, `data.hpp`, `common.hpp`, `report.hpp`: the fused Monte Carlo kernel (C++
@@ -138,15 +148,13 @@ docker build --network=host --target web --output type=local,dest=results/export
 node tests/web_sim_check.js             # the report in a browser
 ```
 
-Or with g++ alone: `g++ -std=c++20 -O3 -march=x86-64-v2 -Wall -Wextra -Werror -pthread -o sim/bin/assimilate
-sim/assimilate.cpp`, and the same for `fetch`; `euromillions` and `tests` also take `sim/euro_main.cpp
-sim/euro_stars.cpp`. `./sim/bin/assimilate --only-report 1` rebuilds the
-report from the results as they are.
+Or without Docker, on Linux with glibc 2.39 and g++ 13 or newer: the steps are `.github/workflows/next-draw.yml`'s
+("Build"). `./sim/bin/assimilate --only-report 1` rebuilds the report from the results as they are.
 
 Merging to `main` publishes the report to GitHub Pages (`.github/workflows/pages.yml`).
 
 After every draw night it runs by itself (`.github/workflows/next-draw.yml`: Tuesday and Friday for EuroMillions,
-Wednesday and Saturday for UK Lotto, at 22:41 UTC, and again the next morning at 07:13 UTC). It builds the C++, fetches
+Wednesday and Saturday for UK Lotto, at 22:41 UTC, and again the next morning at 07:13 UTC). It builds the programs, fetches
 both games' new draws from lottery.co.uk, reruns the whole pipeline of the game that was drawn, which checks itself, and
 runs the tests. It then commits the data and results to `main` and republishes the report. Each run's page in the
 Actions tab summarises the night: the new draws, how the wheel or the play did on them and the next one. A failed run

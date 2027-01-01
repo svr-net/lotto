@@ -5,10 +5,13 @@
 //   stars     every pair of the 4 on two lines (l and l + 6, which share one number): whenever both stars drawn are among
 //             the 4, two lines hold both
 // Every scored draw is priced with what each UK winner of a tier won that night (data/euromillions_full.csv), not with an
-// average. The play's record, its results, exports, check and summary of the night.
+// average. A prize is shared among its winners, so the play leans away from the balls other players hold most, learned from
+// the prizes themselves (crowd.synaptic). The play's record, its results, exports, check and summary of the night.
 #pragma once
+#include <cmath>
 #include <map>
 
+#include "crowd.h"  // crowd.synaptic, built (README.md)
 #include "games.hpp"
 #include "pool.hpp"
 #include "report.hpp"
@@ -39,6 +42,22 @@ inline std::vector<Draw> load_draws(const std::string& csv) {
     return out;
 }
 
+struct Crowds { Crowd numbers, stars; };
+inline Crowds crowds(const std::vector<Draw>& draws) {  // crowd.synaptic over every draw, by the tiers below 5 numbers
+    std::vector<int64_t> tiers, drawn; std::vector<double> prizes;
+    for (auto& [m, s] : TIERS) if (m < 5) tiers.insert(tiers.end(), {m, s});
+    for (auto& d : draws) {
+        for (uint64_t x : {d.numbers, d.stars << euro_main::POOL}) for (; x; x &= x - 1) drawn.push_back(std::countr_zero(x));
+        for (size_t k = 0; k < tiers.size(); k += 2) prizes.push_back(d.prize[tiers[k]][tiers[k + 1]]);
+    }
+    constexpr size_t ALL = euro_main::POOL + euro_stars::POOL;
+    const size_t n = crowd(tiers.data(), tiers.size(), drawn.data(), drawn.size(), prizes.data(), prizes.size());
+    if (synaptic_error() || n != (draws.size() + 1) * ALL) { std::fprintf(stderr, "crowd.synaptic: %s\n", synaptic_error() ? synaptic_error() : "not a crowd for every draw"); std::exit(2); }
+    Crowds c; const double* v = static_cast<const double*>(synaptic_result());
+    for (size_t t = 0; t <= draws.size(); t++, v += ALL) { const std::string date = t < draws.size() ? draws[t].date : ""; c.numbers[date].assign(v, v + euro_main::POOL); c.stars[date].assign(v + euro_main::POOL, v + ALL); }
+    return c;
+}
+
 struct Played {  // one draw as the play chosen before it did
     const Draw* draw; uint64_t numbers, stars; int in = 0, stars_in = 0, best = 0, paid = 0, best_line[2] = {}; double prizes = 0;  // best: most numbers on a line; paid: lines that won; best_line: the numbers and stars of the line that won most
 };
@@ -61,10 +80,10 @@ struct Totals {
     }
 };
 
-// The play: the two pools' studies joined on the draws both scored, and the next draw's lines
+// The play: the two pools studied beside their crowds and joined on the draws both scored, and the next draw's lines
 struct Play {
-    std::vector<Draw> draws; PoolStudy numbers, stars; std::vector<Played> record; Totals total; std::map<std::string, Totals> years; std::vector<Line> next;
-    Play(const std::string& csv, PoolStudy n, PoolStudy s) : draws(load_draws(csv)), numbers(std::move(n)), stars(std::move(s)), next(lines_of(numbers.next, stars.next)) {
+    std::vector<Draw> draws; Crowds crowd; PoolStudy numbers, stars; std::vector<Played> record; Totals total; std::map<std::string, Totals> years; std::vector<Line> next;
+    explicit Play(const Config& C) : draws(load_draws(C.csv)), crowd(crowds(draws)), numbers(euro_main::study_pool(C, crowd.numbers)), stars(euro_stars::study_pool(C, crowd.stars)), next(lines_of(numbers.next, stars.next)) {
         std::map<std::string, uint64_t> star_set; for (auto& r : stars.played) star_set[r.date] = r.set;
         std::map<std::string, const Draw*> on; for (auto& d : draws) on[d.date] = &d;
         for (auto& r : numbers.played) if (auto it = star_set.find(r.date); it != star_set.end()) {
@@ -89,6 +108,12 @@ inline void write_results(FILE* f, const Play& P) {
     }
     std::fprintf(f, "]},\n\"next\": {\"night\": \"%s\", \"numbers\": %s, \"stars\": %s, \"lines\": [", P.numbers.next_night.c_str(), mask_json(P.numbers.next).c_str(), mask_json(P.stars.next).c_str());
     sep = ""; for (auto& l : P.next) { std::fprintf(f, "%s{\"numbers\": %s, \"stars\": %s}", sep, mask_json(l.numbers).c_str(), mask_json(l.stars).c_str()); sep = ", "; }
+    auto write_crowd = [&](const std::vector<double>& c) {  // how much more often than an average ball each is played: 0.1 is a tenth more
+        double mean = 0; for (double x : c) mean += x / c.size();
+        for (size_t i = 0; i < c.size(); i++) std::fprintf(f, "%s%.4f", i ? ", " : "", std::exp(c[i] - mean) - 1);
+    };
+    std::fprintf(f, "]},\n\"crowd\": {\"numbers\": ["); write_crowd(P.crowd.numbers.at(""));
+    std::fprintf(f, "], \"stars\": ["); write_crowd(P.crowd.stars.at(""));
     std::fprintf(f, "]},\n\"trial\": ");  // the Lucky Stars'
     write_trial(f, euro_stars::TRIAL_FROM, P.stars.next, P.stars.next_trial, P.stars.played, [](auto&) {});
     std::fprintf(f, ",\n\"main\": %s,\n\"lucky_stars\": %s}\n", P.numbers.results.c_str(), P.stars.results.c_str());

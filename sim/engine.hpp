@@ -3,9 +3,9 @@
 #include "pipeline.hpp"
 
 namespace GAME {
-PoolStudy study_pool(const Config& C) {
+PoolStudy study_pool(const Config& C, const Crowd& crowd) {
     const auto be = make_backend(C.backend); const std::vector<Round> R = load_rounds(C.csv);
-    const Study S = study(R, C, *be); PoolStudy out;
+    const Study S = study(R, C, *be, &crowd); PoolStudy out;
     char* text = nullptr; size_t n = 0; FILE* f = open_memstream(&text, &n);
     write_results(f, C, be->name(), R, S); std::fclose(f); out.results.assign(text, n); std::free(text);
     for (auto& p : S.real.played) out.played.push_back({p.date, p.machine, p.ball_set, p.draw, p.set, p.trial});

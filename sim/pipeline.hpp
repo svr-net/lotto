@@ -187,7 +187,7 @@ inline void normalise(const double* lw, double* w, int n) {
     for (int i = 0; i < n; i++) w[i] /= t;
 }
 
-inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bool with_next) {
+inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bool with_next, const Crowd* crowd = nullptr) {
     std::vector<std::pair<int, int>> nights;
     for (int t = 0; t < int(R.size()); t++) if (t == 0 || R[t].date != R[t - 1].date) nights.push_back({t, t + 1}); else nights.back().second = t + 1;
     if (with_next) nights.push_back({int(R.size()), int(R.size())});
@@ -290,6 +290,7 @@ inline Outcome run(const std::vector<Round>& R, const Config& C, Backend& be, bo
             return q;
         };
 
+        if (crowd) geo.crowd = &crowd->at(next ? "" : night);
         const Mask wheel15 = geo.wheel(cond, cctx);  // the wheel tonight, before its rounds, over the forecast of its schedule
         const Mask trial = RECALIBRATE > 0 ? recal.set(geo) : NET_VOTES > 0 ? geo.wheel_with(marginal(wm[2]), NET_VOTES) : 0;  // wm[2]: the networks
         if (next) {
@@ -559,12 +560,12 @@ inline std::unique_ptr<Backend> make_backend(const std::string& name) {
 }
 // The real run, the physical hypotheses ranked among fair histories with the same schedule, and every validation case,
 // each reported as it finishes
-inline Study study(const std::vector<Round>& R, const Config& C, Backend& be) {
+inline Study study(const std::vector<Round>& R, const Config& C, Backend& be, const Crowd* crowd = nullptr) {
     const double p4 = fair_p4(), p3 = fair_p_line3(); Study S;
     std::printf("backend %s; %zu rounds of %d from %d balls; %d particles; %d networks; %d radix experts; %d conditional rules; %d simulated draws per choice; chance: %d+ of %d %.4f, %d+ line %.4f\n",
                 be.name(), R.size(), PICK, POOL, C.particles, NETS, EXPERTS, CRULES, C.samples, HIT, SET, p4, LINE, p3);
     std::fflush(stdout);
-    S.real = run(R, C, be, true);
+    S.real = run(R, C, be, true, crowd);
     print_outcome("real draws", S.real, p4, p3);
     std::printf("  set for %s: %s (conditional variance in an elliptic conformal geometry)\n", S.real.next_night.c_str(), mask_json(S.real.next15).c_str());
     std::fflush(stdout);

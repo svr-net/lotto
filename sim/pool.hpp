@@ -3,6 +3,7 @@
 // both; the engine itself is pipeline.hpp, compiled once per pool (games.hpp).
 #pragma once
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,8 @@ struct Config {  // compute budget only, likewise
     }
 };
 
+// By draw date, how much more often than the others each ball of a pool is played, as known before that draw ("": after the last)
+using Crowd = std::map<std::string, std::vector<double>>;
 struct PoolRound { std::string date, machine, ball_set; uint64_t draw, set, trial; };  // a scored round: the balls drawn, the set and the trial's (games.hpp) chosen before its night (bit n - 1: number n; no trial: 0)
 struct PoolStudy {
     std::string results;             // everything the engine learned and scored, as JSON
@@ -32,6 +35,6 @@ struct PoolStudy {
     std::string next_night; uint64_t next = 0, next_trial = 0;  // the set, and the trial's, for the night after the last draw
 };
 // Each pool's engine, compiled in its own file (euro_main.cpp, euro_stars.cpp)
-#define POOL_ENGINE(pool) namespace pool { PoolStudy study_pool(const Config& C); std::vector<uint64_t> lines_of(uint64_t set); }
+#define POOL_ENGINE(pool) namespace pool { PoolStudy study_pool(const Config& C, const Crowd& crowd); std::vector<uint64_t> lines_of(uint64_t set); }
 POOL_ENGINE(euro_main)
 POOL_ENGINE(euro_stars)
