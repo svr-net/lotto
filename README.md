@@ -1,6 +1,6 @@
 # lotto
 
-One 15-number wheel for the UK Lotto (6 from 59), and one play of 12 numbers and 4 Lucky Stars for EuroMillions (5 from
+One 15-number wheel for the UK Lotto (6 from 59), and one play of 15 numbers and 4 Lucky Stars for EuroMillions (5 from
 50 and 2 from 12): the conditional rules' means and variances encoded in an elliptic conformal geometry and learned
 walk-forward with forward differentials, beside the forecasts of a particle filter, neural networks, radix digits and a
 reverse-engineered machine, all learned from every real draw and scored walk-forward. The report is published at
@@ -27,10 +27,11 @@ learned in [Synaptic](https://github.com/svr-net/synaptic).
     namespace of the pool named by `GAME`. What follows is written for UK Lotto; the other pools run the same code.
   - `euromillions.cpp`: EuroMillions' driver. It studies the main numbers (every draw since 2004) and the Lucky Stars
     (every draw since 27 September 2016, when they became 12) separately (`euro_main.cpp`, `euro_stars.cpp`, over
-    `engine.hpp` and `pool.hpp`), scored walk-forward from 2018. `euromillions.hpp` plays them together: the 12 numbers
-    and 4 stars the encoding scores highest once the balls other players crowd onto are marked down, in 12 lines at £2.50, a "3 if 4" design in which no two lines share three
-    numbers and the lines carry every pair of the 4 stars twice. Every past draw is priced with what its tiers paid in
-    the UK that night. Writes `results/euromillions.json`, the exports and the report, then checks the run.
+    `engine.hpp` and `pool.hpp`), scored walk-forward from 2018. `euromillions.hpp` plays them together: the 15 numbers
+    and 4 stars the encoding scores highest once the balls other players crowd onto are marked down, in 12 lines at
+    £2.50: every number on four, no three numbers on two, and every pair of the 4 stars twice. When four of the drawn
+    are among the 15, three are on a line in 77% of cases ("3 if 4" for certain takes 25 lines, the fewest found). Every
+    past draw is priced with what its tiers paid in the UK that night. Writes `results/euromillions.json`, the exports and the report, then checks the run.
   - `crowd.synaptic`: how other EuroMillions players choose, from what the winners were paid. A prize is its tier's pool
     divided by its winners, so minus its log, less the tier's usual level, is the crowd of the balls drawn, each weighted
     by the tier's matches; one Kalman step per prize learns all 62 balls' crowds, walk-forward. From 2018 on, its forecast

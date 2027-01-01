@@ -3,9 +3,9 @@
 // for its own sizes (euro_main.cpp and euro_stars.cpp name theirs before including it; UK Lotto is the default).
 //
 //   POOL, PICK    the balls in the machine and how many come out
-//   SET, LINES, DESIGN   the numbers played, and the lines on them: a design in which any HIT of the SET put LINE
-//                 together on some line. In the code and the results "hits4" and "rate4" count rounds with HIT or more
-//                 among the set, "line3" rounds with LINE or more on a line (UK Lotto's 4 and 3)
+//   SET, LINES, DESIGN   the numbers played, and the lines on them: a design in which HIT of the SET put LINE together
+//                 on some line, always or as often as LINES can. In the code and the results "hits4" and "rate4" count
+//                 rounds with HIT or more among the set, "line3" rounds with LINE or more on a line (UK Lotto's 4 and 3)
 //   PRICE, PAY    pounds a line, and its fixed prizes by matches; 0: a pool of a larger game, which prices the two together
 //   SHORT, LONG   the windows of the recent and the long count, in rounds: a number comes about 2 and 10 times in them
 //   NUMBERS, ORDER, OTHER, OTHERS   its columns in the game's CSV: the first of its numbers, of its balls as drawn, and
@@ -36,9 +36,11 @@ constexpr const char *NUMBERS = "n1", *ORDER = "d1", *OTHER = "bonus", *OTHER_RU
 }  // namespace lotto
 
 namespace euro_main {  // EuroMillions' main numbers: 5 of 50 since its first draw
-constexpr int POOL = 50, PICK = 5, SET = 12, LINES = 12, HIT = 4, LINE = 3;
-constexpr int DESIGN[LINES][PICK] = {{1, 4, 5, 7, 8}, {0, 2, 8, 10, 11}, {1, 2, 4, 9, 10}, {2, 3, 7, 8, 9}, {2, 3, 4, 5, 11}, {0, 1, 2, 5, 6},
-    {0, 1, 3, 9, 11}, {0, 3, 4, 6, 7}, {3, 5, 6, 8, 10}, {1, 6, 7, 10, 11}, {0, 5, 7, 9, 10}, {4, 6, 8, 9, 11}};  // no two lines share three numbers; lines l and l + 6, which take the same two stars, share one
+constexpr int POOL = 50, PICK = 5, SET = 15, LINES = 12, HIT = 4, LINE = 3;
+// Every number on 4 lines and no two lines sharing three, so 120 threes; of the 1,365 fours of the 15, 1,057 have three on
+// a line, the most an annealed search found. Lines l and l + 6, which take the same two stars, share one number.
+constexpr int DESIGN[LINES][PICK] = {{2, 6, 7, 11, 14}, {0, 1, 3, 7, 10}, {6, 7, 8, 9, 13}, {0, 2, 8, 11, 12}, {1, 6, 9, 10, 12}, {0, 5, 6, 11, 13},
+    {1, 2, 5, 8, 9}, {5, 8, 10, 11, 14}, {3, 4, 5, 7, 12}, {1, 4, 12, 13, 14}, {2, 3, 4, 10, 13}, {0, 3, 4, 9, 14}};
 constexpr int PRICE = 0, PAY[PICK + 1] = {};
 constexpr int SHORT = 20, LONG = 100, OTHERS = 2, FIRST_DRAW = 1, DAYS[2] = {2, 5};
 constexpr int CROWD_VOTES = 8;

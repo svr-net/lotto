@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="The one 15-number UK Lotto wheel and the EuroMillions play of 12 numbers and 4 Lucky Stars: conditional variance encoded in an elliptic conformal geometry and learned walk-forward, beside a particle filter, neural networks, radix digits and the reverse-engineered machine, all learned from every real draw and scored walk-forward.">
+<meta name="description" content="The one 15-number UK Lotto wheel and the EuroMillions play of 15 numbers and 4 Lucky Stars: conditional variance encoded in an elliptic conformal geometry and learned walk-forward, beside a particle filter, neural networks, radix digits and the reverse-engineered machine, all learned from every real draw and scored walk-forward.">
 <title>UK Lotto Wheel &amp; EuroMillions Play</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,750&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -111,7 +111,7 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
 
 <section>
   <h2>In short</h2>
-  <p>After every draw, a program learns from the whole history of the game and chooses the numbers for the next one. For UK Lotto it picks 15 numbers and lays them out as 15 lines; for EuroMillions, 12 numbers and 4 Lucky Stars as 12 lines. Either costs £30 a draw.</p>
+  <p>After every draw, a program learns from the whole history of the game and chooses the numbers for the next one. For UK Lotto it picks 15 numbers and lays them out as 15 lines; for EuroMillions, 15 numbers and 4 Lucky Stars as 12 lines. Either costs £30 a draw.</p>
   <p>Both tabs have the same four parts: the play for the next draw, that play against each draw of the last six months, the record by year, and the model behind it.</p>
 </section>
 
@@ -119,7 +119,7 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
   <h2>Reading a tab</h2>
   <dl>
     <dt>The play</dt><dd>The chosen numbers and, under them, the lines to enter. Lucky Stars are square. The links give the same lines as a text file for typing into the app and as a spreadsheet file.</dd>
-    <dt>Of the 15, of the 12</dt><dd>How many of the drawn numbers were among the chosen ones. Highlighted balls are those.</dd>
+    <dt>Of the 15</dt><dd>How many of the drawn numbers were among the chosen ones. Highlighted balls are those.</dd>
     <dt>4+</dt><dd>Draws in which four or more of the drawn numbers were among the chosen ones.</dd>
     <dt>Best line, 3+ line</dt><dd>The best result of a single line. In Lotto it is the most numbers any line matched. In EuroMillions it is the numbers + stars of the line that won the most. "3+ line" counts draws in which some line matched three or more numbers.</dd>
     <dt>Paid</dt><dd>In the six-month table, how many lines won a prize that draw. In the yearly table, how many draws had at least one such line.</dd>
@@ -132,8 +132,8 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
 <section>
   <h2>The lines</h2>
   <p><b>UK Lotto:</b> 15 numbers in 15 lines of six, £2 a line. Whenever four of the six drawn numbers are among the 15, at least one line matches three of them.</p>
-  <p><b>EuroMillions:</b> 12 numbers in 12 lines of five, £2.50 a line. Whenever four of the five drawn numbers are among the 12, at least one line matches three of them. No three numbers are together on more than one line, so the lines cover as many different threes as 12 lines can. The 4 stars make six pairs, and each pair is on two lines, so when both drawn stars are among the 4, two lines have both.</p>
-  <p>Spreading the numbers this way covers many combinations with few lines. When fewer than four are among the chosen numbers, a line can still match three, but it isn't guaranteed.</p>
+  <p><b>EuroMillions:</b> 15 numbers in 12 lines of five, £2.50 a line. Every number is on four lines, and no three numbers are together on more than one, so the lines cover as many different threes as 12 lines can. Four drawn numbers can be among the 15 in 1,365 ways; in 1,057 of them (77%) a line matches three. Making that certain would take about twice as many lines. The 4 stars make six pairs, and each pair is on two lines, so when both drawn stars are among the 4, two lines have both.</p>
+  <p>Spreading the numbers this way covers many combinations with few lines. When only three are among the chosen numbers, a line can still match all three, but it isn't guaranteed.</p>
 </section>
 
 <section>
@@ -308,10 +308,10 @@ const GAMES = {
     trial: { ...A.real.trial, name: "Neural net", hits: 4, lede: "The 15 numbers played, beside the 15 chosen when the neural networks' forecast votes too. The second set is a trial: it is recorded for every new draw and never changes the play." },
   },
   euromillions: E && {
-    eyebrow: "EuroMillions · 5 of 50 and 2 Lucky Stars of 12", name: "EuroMillions", set: 12, of: "five", stars: 4, what: "12 numbers and 4 Lucky Stars", pence: 2, price: E.price,
+    eyebrow: "EuroMillions · 5 of 50 and 2 Lucky Stars of 12", name: "EuroMillions", set: 15, of: "five", stars: 4, what: "15 numbers and 4 Lucky Stars", pence: 2, price: E.price,
     next: E.next, wheel: E.wheel, years: E.years, recent: E.recent.rounds,
-    pools: { main: { label: "Main numbers", results: E.main, unit: "number", set: "4+ of 12", line: "3+ line" }, lucky_stars: { label: "Lucky Stars", results: E.lucky_stars, unit: "star", set: "2 of 4", line: "2-star line" } },
-    lede: "The numbers and the Lucky Stars (square) that conditional variance encoded in an elliptic conformal geometry scores highest, learned from every draw since February 2004 for the numbers and since September 2016, when the stars became 12, for the stars. Whenever 4 of the five drawn are among the 12, at least one line matches 3 of them; every pair of the 4 stars is on two lines. " + crowdText(E.crowd),
+    pools: { main: { label: "Main numbers", results: E.main, unit: "number", set: "4+ of 15", line: "3+ line" }, lucky_stars: { label: "Lucky Stars", results: E.lucky_stars, unit: "star", set: "2 of 4", line: "2-star line" } },
+    lede: "The numbers and the Lucky Stars (square) that conditional variance encoded in an elliptic conformal geometry scores highest, learned from every draw since February 2004 for the numbers and since September 2016, when the stars became 12, for the stars. Every number is on 4 of the 12 lines, and every pair of the 4 stars is on two. " + crowdText(E.crowd),
     paid: "paid what each prize tier paid UK winners that night", files: ["euromillions_app.txt", "euromillions.csv"],
     trial: { ...E.trial, name: "Recalibrated", cls: "star", hits: 2, lede: "The Lucky Stars played, beside the four a recalibrated model would choose. The second set is a trial: it is recorded for every new draw and never changes the play." },
   },

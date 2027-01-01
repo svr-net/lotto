@@ -1,7 +1,7 @@
 // EuroMillions as a game of two pools: 5 main numbers of 50 and 2 Lucky Stars of 12. The engine studies each pool on its
-// own (pool.hpp) and before every draw chooses 12 numbers and 4 stars; here they are played together as 12 lines of 5 + 2:
-//   numbers   a "3 if 4" design: whenever 4 of the five drawn are among the 12, some line holds 3 of them; no two lines
-//             share three numbers, so the 12 lines hold 120 different threes, the most they can
+// own (pool.hpp) and before every draw chooses 15 numbers and 4 stars; here they are played together as 12 lines of 5 + 2:
+//   numbers   every one on 4 lines; no two lines share three, so the 12 lines hold 120 different threes, the most they
+//             can, and when 4 of the five drawn are among the 15 some line holds 3 of them in 77% of cases (games.hpp)
 //   stars     every pair of the 4 on two lines (l and l + 6, which share one number): whenever both stars drawn are among
 //             the 4, two lines hold both
 // Every scored draw is priced with what each UK winner of a tier won that night (data/euromillions_full.csv), not with an
@@ -121,7 +121,7 @@ inline void write_results(FILE* f, const Play& P) {
 inline void write_exports(const std::string& dir, const Play& P) {  // the lines for entering in the app, and as CSV
     FILE *a = create(dir + "/euromillions_app.txt"), *c = create(dir + "/euromillions.csv");
     std::fprintf(a, "EuroMillions: play for %s on %s and Lucky Stars %s\n%zu lines, £%.2f a draw (£%.2f a line).\n"
-                    "Whenever 4 of the five drawn numbers are among the 12, some line holds 3 of them; whenever both stars are among the 4, two lines hold both.\n\n",
+                    "Every number is on 4 lines and no three are together on two; whenever both stars are among the 4, two lines hold both.\n\n",
                  P.numbers.next_night.c_str(), numbers_text(P.numbers.next).c_str(), numbers_text(P.stars.next).c_str(), P.next.size(), P.next.size() * PRICE, PRICE);
     std::fprintf(c, "line,n1,n2,n3,n4,n5,s1,s2\n");
     for (size_t l = 0; l < P.next.size(); l++) {
@@ -134,7 +134,7 @@ inline void write_exports(const std::string& dir, const Play& P) {  // the lines
 }
 inline void print_play(const Play& P) {
     const Totals& t = P.total;
-    std::printf("play, %d draws from %s: numbers among the 12 %d, 4+ in %d, a line with 3+ in %d; stars among the 4 %d, both in %d; some line won in %d; prizes £%.2f for £%.2f\n",
+    std::printf("play, %d draws from %s: numbers among the 15 %d, 4+ in %d, a line with 3+ in %d; stars among the 4 %d, both in %d; some line won in %d; prizes £%.2f for £%.2f\n",
                 t.rounds, P.record.empty() ? "-" : P.record.front().draw->date.c_str(), t.caught, t.hits4, t.line3, t.caught_stars, t.stars2, t.paid, t.prizes, t.rounds * P.next.size() * PRICE);
     std::printf("  play for %s: %s, stars %s\n", P.numbers.next_night.c_str(), numbers_text(P.numbers.next).c_str(), numbers_text(P.stars.next).c_str());
 }
@@ -144,9 +144,9 @@ inline std::vector<std::string> check_run(const Play& P, const std::string& resu
     std::vector<std::string> bad; if (const std::string b = bad_results(results); !b.empty()) bad.push_back(b);
     const std::string& night = P.numbers.next_night;
     if (!(night > P.draws.back().date) || night != P.stars.next_night) bad.push_back("the play is for " + night + " (its stars " + P.stars.next_night + ") after the draw of " + P.draws.back().date);
-    if (std::popcount(P.numbers.next) != 12 || std::popcount(P.stars.next) != 4) bad.push_back("the play is on " + mask_json(P.numbers.next) + " and stars " + mask_json(P.stars.next));
-    if (std::popcount(P.stars.next_trial) != 4) bad.push_back("the trial's stars are " + mask_json(P.stars.next_trial));
-    if (P.next.size() != 12) bad.push_back("the play has " + std::to_string(P.next.size()) + " lines");
+    if (std::popcount(P.numbers.next) != euro_main::SET || std::popcount(P.stars.next) != euro_stars::SET) bad.push_back("the play is on " + mask_json(P.numbers.next) + " and stars " + mask_json(P.stars.next));
+    if (std::popcount(P.stars.next_trial) != euro_stars::SET) bad.push_back("the trial's stars are " + mask_json(P.stars.next_trial));
+    if (P.next.size() != euro_main::LINES) bad.push_back("the play has " + std::to_string(P.next.size()) + " lines");
     for (auto& l : P.next) if (std::popcount(l.numbers) != 5 || std::popcount(l.stars) != 2 || l.numbers & ~P.numbers.next || l.stars & ~P.stars.next) bad.push_back("a line is " + mask_json(l.numbers) + " + " + mask_json(l.stars));
     if (P.record.size() != P.numbers.played.size() || P.record.size() != P.stars.played.size()) bad.push_back("the pools scored different draws");
     std::vector<std::vector<int>> want; for (auto& l : P.next) { want.emplace_back(); for (uint64_t x : {l.numbers, l.stars}) for (; x; x &= x - 1) want.back().push_back(std::countr_zero(x) + 1); }
@@ -161,12 +161,12 @@ inline std::vector<std::string> check_run(const Play& P, const std::string& resu
 inline void write_summary(FILE* f, const Play& P, int since) {
     std::fprintf(f, "## EuroMillions: play for %s\n\n", P.numbers.next_night.c_str()); bool any = false;
     for (auto& p : P.record) if (p.draw->no > since) {
-        if (!any) std::fprintf(f, "### New draws, and the play chosen before them\n\n| Draw | Date | Machine | Set | Drawn, in order | Among the 12 | Stars among the 4 | Best line | Prizes |\n|---|---|---|---|---|---|---|---|---|\n");
+        if (!any) std::fprintf(f, "### New draws, and the play chosen before them\n\n| Draw | Date | Machine | Set | Drawn, in order | Among the 15 | Stars among the 4 | Best line | Prizes |\n|---|---|---|---|---|---|---|---|---|\n");
         any = true;
         std::fprintf(f, "| %d | %s | %s | %s | %s | %d | %d | %d + %d | £%.2f |\n", p.draw->no, p.draw->date.c_str(), p.draw->machine.c_str(), p.draw->ball_set.c_str(), p.draw->order.c_str(), p.in, p.stars_in, p.best_line[0], p.best_line[1], p.prizes);
     }
     std::fprintf(f, any ? "\n" : "No new draws since the last run.\n\n");
-    std::fprintf(f, "### The play for %s\n\n**%s**, stars **%s**: %zu lines, £%.2f a draw.\n\n| Year | Draws | 4+ of 12 | 3+ line | Both stars | Prizes | Cost |\n|---|---|---|---|---|---|---|\n", P.numbers.next_night.c_str(),
+    std::fprintf(f, "### The play for %s\n\n**%s**, stars **%s**: %zu lines, £%.2f a draw.\n\n| Year | Draws | 4+ of 15 | 3+ line | Both stars | Prizes | Cost |\n|---|---|---|---|---|---|---|\n", P.numbers.next_night.c_str(),
                  numbers_text(P.numbers.next).c_str(), numbers_text(P.stars.next).c_str(), P.next.size(), P.next.size() * PRICE);
     auto row = [&](const std::string& y, const Totals& t) { std::fprintf(f, "| %s | %d | %d | %d | %d | £%.2f | £%.2f |\n", y.c_str(), t.rounds, t.hits4, t.line3, t.stars2, t.prizes, t.rounds * P.next.size() * PRICE); };
     for (auto& [y, t] : P.years) row(y, t);

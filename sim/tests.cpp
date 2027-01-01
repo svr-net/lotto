@@ -136,9 +136,13 @@ static void euromillions_play(const std::vector<Round>&, const std::string& csv,
     // the play leans away from the crowd: over the record, both pools' sets are played less than the average ball
     auto lean = [](const Crowd& crowd, const PoolStudy& s) { double all = 0; for (auto& r : s.played) { const auto& c = crowd.at(r.date); double in = 0, mean = 0; for (size_t i = 0; i < c.size(); i++) { in += (r.set >> i & 1) * c[i] / std::popcount(r.set); mean += c[i] / c.size(); } all += in - mean; } return all / s.played.size(); };
     CHECK(lean(P.crowd.numbers, P.numbers) < -0.02 && lean(P.crowd.stars, P.stars) < -0.02);
-    // the lines: 4 of the 12 always put 3 on one, no 3 are on two, and every pair of the 4 stars is on two
+    // the lines: each of the 15 numbers on 4, no 3 on two, 3 on one for 1,057 of the fours, and every pair of the 4 stars on two
     std::vector<Mask> numbers; std::map<Mask, int> pairs; for (auto& l : P.next) { numbers.push_back(l.numbers); pairs[l.stars]++; }
-    CHECK(any_four_put_three_on_a_line(P.numbers.next, numbers) && pairs.size() == 6);
+    std::vector<Mask> each; for (Mask x = P.numbers.next; x; x &= x - 1) each.push_back(x & -x);
+    CHECK(each.size() == 15 && numbers.size() == 12 && pairs.size() == 6);
+    for (Mask n : each) CHECK(std::count_if(numbers.begin(), numbers.end(), [&](Mask l) { return l & n; }) == 4);
+    int fours = 0; for (Mask a : each) for (Mask b : each) for (Mask c : each) for (Mask d : each) if (a < b && b < c && c < d) fours += std::any_of(numbers.begin(), numbers.end(), [&](Mask l) { return std::popcount(l & (a | b | c | d)) >= 3; });
+    CHECK(fours == 1057);
     for (size_t a = 0; a < numbers.size(); a++) for (size_t b = 0; b < a; b++) CHECK(std::popcount(numbers[a] & numbers[b]) < 3);
     for (auto& [m, n] : pairs) CHECK(n == 2 && std::popcount(m) == 2);
     // the prizes, line by line from the CSV's own cells
