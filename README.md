@@ -34,11 +34,11 @@ learned in [Synaptic](https://github.com/svr-net/synaptic).
   - `crowd.synaptic`: how other EuroMillions players choose, from what the winners were paid. A prize is its tier's pool
     divided by its winners, so minus its log, less the tier's usual level, is the crowd of the balls drawn, each weighted
     by the tier's matches; one Kalman step per prize learns all 62 balls' crowds, walk-forward. From 2018 on, its forecast
-    explains 58 to 78% of the variance of ten tiers' prizes (27 to 42% for 4 + 2). The crowd has four votes against a ball,
+    explains 58 to 78% of the variance of ten tiers' prizes (27 to 42% for 4 + 2). The crowd has eight votes against a ball,
     beside the wheel's four models (`CROWD_VOTES` in `games.hpp`). Every play since 2018 priced on all later draws, and
-    the tiers' wins held at the same numbers, prizes are 14% (± 1%) higher than without it, in both halves of the record;
-    leaning towards the crowd loses 8%. It is a Synaptic library (`crowd.a`, `crowd.h`) that `euromillions.hpp` calls;
-    `synaptic.sh` fetches the Synaptic release that builds it.
+    the tiers' wins held at the same numbers, prizes are 18% (± 1%) higher than without it, in both halves of the record
+    (four votes: 14%), as much as with a crowd known in hindsight; leaning towards the crowd loses 10%. It is a Synaptic
+    library (`crowd.a`, `crowd.h`) that `euromillions.hpp` calls; `synaptic.sh` fetches the Synaptic release that builds it.
   - `assimilate.cpp`: UK Lotto's driver, over `pipeline.hpp` and `uk_lotto.hpp`. Before every real draw night of the 59-ball era it makes six
     forecasts from the draws before it, and every round that night resets them:
     - a Rao-Blackwellised particle filter (`assimilate.hpp`): the machine as a hidden state, its bias scale and drift
